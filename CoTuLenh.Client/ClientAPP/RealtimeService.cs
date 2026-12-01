@@ -384,29 +384,54 @@ public sealed class RealtimeService
                 _socket = null;
             }
 
-            var options = new SocketIOOptions
+            Exception? firstError = null;
+            foreach (var transport in new[] { TransportProtocol.Polling, TransportProtocol.WebSocket })
             {
-                Reconnection = true,
-                ReconnectionAttempts = 15,
-                ReconnectionDelayMax = 4000,
-                ConnectionTimeout = TimeSpan.FromSeconds(8),
-                Auth = string.IsNullOrWhiteSpace(token)
-                    ? null
-                    : new Dictionary<string, string> { ["token"] = token },
-                // Nối thẳng WebSocket để tương thích ổn định với Flask-SocketIO (simple-websocket)
-                Transport = TransportProtocol.WebSocket
-            };
+                var options = new SocketIOOptions
+                {
+                    Reconnection = true,
+                    ReconnectionAttempts = 15,
+                    ReconnectionDelayMax = 4000,
+                    ConnectionTimeout = TimeSpan.FromSeconds(5),
+                    Auth = string.IsNullOrWhiteSpace(token)
+                        ? null
+                        : new Dictionary<string, string> { ["token"] = token },
+                    // Polling (AutoUpgrade = false) tương thích cả Cloud Gunicorn gthread lẫn LAN Werkzeug;
+                    // tự động dự phòng sang WebSocket thuần nếu server chỉ mở WebSocket.
+                    Transport = transport,
+                    AutoUpgrade = false
+                };
 
-            var socket = new SocketIO(new Uri(targetUrl), options);
-            _socket = socket;
-            _connectedBaseUrl = targetUrl;
-            _connectedToken = token;
-            _lastConnectionError = null;
+                var socket = new SocketIO(new Uri(targetUrl), options);
+                _socket = socket;
+                _connectedBaseUrl = targetUrl;
+                _connectedToken = token;
+                _lastConnectionError = null;
 
-            RegisterEventHandlers(socket);
+                RegisterEventHandlers(socket);
 
-            await socket.ConnectAsync();
-            return socket.Connected;
+                try
+                {
+                    await socket.ConnectAsync();
+                    if (socket.Connected)
+                    {
+                        return true;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    firstError ??= ex;
+                }
+
+                _socket = null;
+                try { socket.Dispose(); } catch { }
+            }
+
+            if (firstError != null)
+            {
+                throw firstError;
+            }
+            return false;
         }
         catch (Exception ex)
         {
