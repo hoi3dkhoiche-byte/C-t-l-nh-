@@ -10,7 +10,7 @@ public enum CaptureMode
     StandStill  // Bắn tại chỗ / Oanh tạc bay về (Tiêu diệt mục tiêu và giữ nguyên vị trí cũ)
 }
 
-public class BoardControl : UserControl
+public partial class BoardControl : UserControl
 {
     public const int COLS = 11; // X: 0 đến 10
     public const int ROWS = 12; // Y: 0 đến 11
@@ -105,11 +105,19 @@ public class BoardControl : UserControl
         None,
         FireRingExplosion,
         AirForceBombing,
-        RangedShot
+        AirForceOccupy,
+        AirForceKamikaze,
+        RangedShot,
+        CommanderDuelShot,
+        UnitMove,
+        UnitOccupyCapture,
+        AntiAirIntercept,
+        HeroPromotion,
+        CommanderCheckExecution
     }
 
-    // Hiệu ứng 2D (Nổ vành đai lửa / Không quân ném bom bay về / Xạ kích bắn từ xa)
-    private readonly System.Windows.Forms.Timer animationTimer = new() { Interval = 40 };
+    // Hiệu ứng 2D (Nổ vành đai lửa / Di chuyển & ăn quân đặc trưng từng binh chủng)
+    private readonly System.Windows.Forms.Timer animationTimer = new() { Interval = 25 };
     private BoardAnimationType currentAnimation = BoardAnimationType.None;
     private bool isAnimatingExplosion = false;
     private DateTime animationStartTime;
@@ -120,6 +128,12 @@ public class BoardControl : UserControl
     private PieceView? animAttacker = null;
     private Point animFromGrid;
     private Point animToGrid;
+    private List<PieceView> animCarriedPieces = new();
+    private List<PieceView> animTargetPieces = new();
+    private List<PieceView> animHeroPromotedPieces = new();
+    private List<PieceView> animExecutionShooters = new();
+    private PieceKind? animTargetKind = null;
+    private float animImpactProgress = 1.0f;
     private Action? pendingPostExplosionAction = null;
     private readonly List<(Rectangle Rect, PieceView Piece)> stackMiniIconHitboxes = new();
 
@@ -149,6 +163,12 @@ public class BoardControl : UserControl
             explosionGridPos = null;
             blinkingFireRingPieces.Clear();
             animAttacker = null;
+            animCarriedPieces.Clear();
+            animTargetPieces.Clear();
+            animHeroPromotedPieces.Clear();
+            animExecutionShooters.Clear();
+            animTargetKind = null;
+            animImpactProgress = 1.0f;
 
             var callback = pendingPostExplosionAction;
             pendingPostExplosionAction = null;
@@ -410,17 +430,16 @@ public class BoardControl : UserControl
 
     public static bool HasFireRing(PieceKind kind)
     {
-        return kind == PieceKind.AntiAir || kind == PieceKind.Rocket || kind == PieceKind.Warship || kind == PieceKind.Artillery;
+        return kind == PieceKind.AntiAir || kind == PieceKind.Rocket || kind == PieceKind.Warship;
     }
 
     public static float GetFireRingRadius(PieceKind kind)
     {
         return kind switch
         {
-            PieceKind.AntiAir => 1.0f,   // Cao xạ: 1 nấc
+            PieceKind.AntiAir => 1.0f,   // Phòng Không: 1 nấc
             PieceKind.Rocket => 2.0f,    // Tên lửa: 2 nấc
             PieceKind.Warship => 1.0f,   // Hải quân: 1 nấc
-            PieceKind.Artillery => 3.0f, // Pháo binh: 3 nấc
             _ => 0f
         };
     }
@@ -450,6 +469,47 @@ public class BoardControl : UserControl
     /// Tính toán tất cả các nước đi hợp lệ cho quân cờ dựa trên Luật Cờ Tư Lệnh
     /// </summary>
     public List<Point> GetValidMoves(PieceView piece)
+    {
+        return GetPseudoLegalMoves(piece);
+    }
+
+    private bool CanPieceThreatenSquare(PieceView attacker, int targetX, int targetY)
+    {
+        if (!attacker.IsAlive || attacker.Kind == PieceKind.Headquarter && !attacker.IsHero) return false;
+        var moves = GetPseudoLegalMoves(attacker);
+        if (!moves.Any(m => m.X == targetX && m.Y == targetY)) return false;
+
+        if (attacker.Kind == PieceKind.AirForce && !attacker.IsHero)
+        {
+            return CanAirForceReachTarget(attacker, attacker.X, attacker.Y, targetX, targetY, out _, out _, out _);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Kiểm tra Không quân thường có tới được ô (toX, toY) để ăn/cảm tử hay bị bắn hạ giữa đường:
+    /// - Nếu trên đường bay gặp >= 2 vành đai lửa khác nhau -> bị bắn hạ tại ô rìa đầu tiên.
+    /// - Nếu gặp 1 vành đai lửa mà ô đích (toX, toY) KHÔNG nằm trong vành đai đó (chỉ bay ngang qua) -> bị bắn hạ tại ô rìa đầu tiên.
+    /// - Nếu ô đích nằm trong đúng 1 vành đai lửa (và đường bay không chạm vành đai nào khác) -> thực hiện được đòn cảm tử 1 đổi 1.
+    /// </summary>
+    private bool CanAirForceReachTarget(PieceView airPiece, int fromX, int fromY, int toX, int toY,
+        out Point? edgeCell, out List<PieceView> edgeDefenders, out List<PieceView> defendersAtTarget)
+    {
+        (edgeCell, edgeDefenders) = FindFirstFireRingIntersectionOnFlight(airPiece, fromX, fromY, toX, toY);
+        defendersAtTarget = GetEnemyAntiAirDefendersAt(airPiece.Side, toX, toY);
+
+        if (airPiece.IsHero) return true;
+
+        var defendersOnPath = GetDistinctFireRingDefendersOnFlight(airPiece, fromX, fromY, toX, toY);
+        if (defendersOnPath.Count == 0) return true;
+        if (defendersOnPath.Count >= 2) return false;
+
+        // Chỉ qua đúng 1 vành đai lửa: chỉ tới được nếu ô đích nằm trong chính vành đai lửa đó (cảm tử)
+        return defendersAtTarget.Contains(defendersOnPath[0]);
+    }
+
+    private List<Point> GetPseudoLegalMoves(PieceView piece)
     {
         var moves = new List<Point>();
         if (!piece.IsAlive) return moves;
@@ -755,12 +815,13 @@ public class BoardControl : UserControl
 
                     for (int step = 1; step <= maxShipRange; step++)
                     {
+                        int prevX = piece.X + DirX8[dir] * (step - 1);
+                        int prevY = piece.Y + DirY8[dir] * (step - 1);
                         int tx = piece.X + DirX8[dir] * step;
                         int ty = piece.Y + DirY8[dir] * step;
                         if (!InBounds(tx, ty)) break;
 
-                        bool isNavigable = (tx <= 2) || IsDeepRiver(tx, ty);
-                        if (!isNavigable) hitLand = true;
+                        if (!IsWarshipWaterStep(prevX, prevY, tx, ty)) hitLand = true;
 
                         var occs = GetPiecesAt(tx, ty);
 
@@ -900,6 +961,25 @@ public class BoardControl : UserControl
         return Math.Abs(defender.X - x) + Math.Abs(defender.Y - y) <= r;
     }
 
+    private List<PieceView> GetDistinctFireRingDefendersOnFlight(PieceView airPiece, int fromX, int fromY, int toX, int toY)
+    {
+        var result = new List<PieceView>();
+        int dx = Math.Sign(toX - fromX);
+        int dy = Math.Sign(toY - fromY);
+        int steps = Math.Max(Math.Abs(toX - fromX), Math.Abs(toY - fromY));
+
+        for (int step = 1; step <= steps; step++)
+        {
+            int cx = fromX + dx * step;
+            int cy = fromY + dy * step;
+            foreach (var d in GetEnemyAntiAirDefendersAt(airPiece.Side, cx, cy))
+            {
+                if (!result.Contains(d)) result.Add(d);
+            }
+        }
+        return result;
+    }
+
     /// <summary>
     /// Tìm ô rìa vành đai lửa đầu tiên mà Không quân bay qua trên đường từ (fromX, fromY) tới (toX, toY).
     /// </summary>
@@ -959,54 +1039,52 @@ public class BoardControl : UserControl
         // =========================================================================
         if (piece.Kind == PieceKind.AirForce)
         {
-            var (edgeCell, edgeDefenders) = FindFirstFireRingIntersectionOnFlight(piece, oldX, oldY, toX, toY);
+            bool canReach = CanAirForceReachTarget(piece, oldX, oldY, toX, toY,
+                out var edgeCell, out var edgeDefenders, out var defendersAtTarget);
 
-            // Trường hợp 1: Bay qua vành đai lửa TRƯỚC khi tới ô đích -> Phát nổ ngay ô rìa vành đai lửa
-            if (edgeCell.HasValue && (edgeCell.Value.X != toX || edgeCell.Value.Y != toY) && !piece.IsHero)
-            {
-                piece.IsAlive = false;
-                piece.X = edgeCell.Value.X;
-                piece.Y = edgeCell.Value.Y;
-
-                StartExplosionAnimation(edgeCell.Value, edgeDefenders, () =>
-                {
-                    FinishTurnAfterMove(piece, edgeCell.Value.X, edgeCell.Value.Y, null);
-                });
-                return;
-            }
-
-            // Trường hợp 2: Tới được ô đích (toX, toY)
+            // Trường hợp 1: Có mục tiêu địch tại (toX, toY)
             if (targetEnemies.Count > 0 && primaryTarget != null)
             {
-                var defendersAtTarget = GetEnemyAntiAirDefendersAt(piece.Side, toX, toY);
-                if (defendersAtTarget.Count > 0)
-                    if (defendersAtTarget.Count > 0 && !piece.IsHero)
+                if (!canReach && edgeCell.HasValue)
+                {
+                    // Bị bắn hạ trên đường bay trước khi tới đích -> nổ ngay ô rìa, không diệt được mục tiêu
+                    piece.IsAlive = false;
+                    piece.X = edgeCell.Value.X;
+                    piece.Y = edgeCell.Value.Y;
+
+                    StartExplosionAnimation(edgeCell.Value, edgeDefenders, () =>
                     {
-                        // Mục tiêu nằm trong vành đai lửa (và đường bay không đi qua ô vành đai lửa nào trước đó) -> 1 đổi 1 (Cảm tử)
+                        FinishTurnAfterMove(piece, edgeCell.Value.X, edgeCell.Value.Y, null);
+                    });
+                    return;
+                }
+
+                if (defendersAtTarget.Count > 0 && !piece.IsHero)
+                {
+                    // Thực hiện cảm tử 1 đổi 1 tại ô mục tiêu (kèm hiệu ứng bay lao vào + nổ 2D + nhấp nháy vành đai lửa 2s)
+                    StartAirForceKamikazeAnimation(piece, oldX, oldY, toX, toY, defendersAtTarget, targetEnemies, () =>
+                    {
                         KillTargetEnemies(piece, targetEnemies);
-                        if (!piece.IsHero)
-                        {
-                            piece.IsAlive = false;
-                        }
                         piece.IsAlive = false;
                         piece.X = toX;
                         piece.Y = toY;
-
-                        StartExplosionAnimation(new Point(toX, toY), defendersAtTarget, () =>
-                        {
-                            FinishTurnAfterMove(piece, toX, toY, primaryTarget);
-                        });
-                        return;
-                    }
+                        FinishTurnAfterMove(piece, toX, toY, primaryTarget);
+                    });
+                    return;
+                }
 
                 if (primaryTarget.Kind == PieceKind.AirForce)
                 {
                     // 2b. Địch là Không quân (ngoài vành đai lửa) -> Ăn thế chỗ
-                    if (!TryResolveStackMove(piece, oldX, oldY, toX, toY, targetEnemies, !forcedCaptureMode.HasValue))
+                    if (!TryChooseCarriedPassengers(piece, oldX, oldY, toX, toY, !forcedCaptureMode.HasValue, out var carriedAir))
                     {
                         return;
                     }
-                    FinishTurnAfterMove(piece, toX, toY, primaryTarget);
+                    StartAirForceOccupyAnimation(piece, oldX, oldY, toX, toY, carriedAir, targetEnemies, () =>
+                    {
+                        CommitPieceMove(piece, carriedAir, toX, toY, targetEnemies);
+                        FinishTurnAfterMove(piece, toX, toY, primaryTarget);
+                    });
                     return;
                 }
 
@@ -1032,16 +1110,20 @@ public class BoardControl : UserControl
 
                 if (airChoice == CaptureMode.Occupy)
                 {
-                    if (!TryResolveStackMove(piece, oldX, oldY, toX, toY, targetEnemies, !forcedCaptureMode.HasValue))
+                    if (!TryChooseCarriedPassengers(piece, oldX, oldY, toX, toY, !forcedCaptureMode.HasValue, out var carriedOccupy))
                     {
                         return;
                     }
-                    FinishTurnAfterMove(piece, toX, toY, primaryTarget);
+                    StartAirForceOccupyAnimation(piece, oldX, oldY, toX, toY, carriedOccupy, targetEnemies, () =>
+                    {
+                        CommitPieceMove(piece, carriedOccupy, toX, toY, targetEnemies);
+                        FinishTurnAfterMove(piece, toX, toY, primaryTarget);
+                    });
                 }
                 else
                 {
                     // Ném bom từ xa: máy bay bay tới thả bom (nổ 2D) rồi bay quay về
-                    StartAirForceBombingAnimation(piece, oldX, oldY, toX, toY, () =>
+                    StartAirForceBombingAnimation(piece, oldX, oldY, toX, toY, targetEnemies, () =>
                     {
                         KillTargetEnemies(piece, targetEnemies);
                         FinishTurnAfterMove(piece, toX, toY, primaryTarget);
@@ -1065,11 +1147,15 @@ public class BoardControl : UserControl
             }
 
             // Di chuyển bình thường an toàn
-            if (!TryResolveStackMove(piece, oldX, oldY, toX, toY, targetEnemies, !forcedCaptureMode.HasValue))
+            if (!TryChooseCarriedPassengers(piece, oldX, oldY, toX, toY, !forcedCaptureMode.HasValue, out var carriedSafe))
             {
                 return;
             }
-            FinishTurnAfterMove(piece, toX, toY, null);
+            StartUnitMoveAnimation(piece, oldX, oldY, toX, toY, carriedSafe, () =>
+            {
+                CommitPieceMove(piece, carriedSafe, toX, toY, targetEnemies);
+                FinishTurnAfterMove(piece, toX, toY, null);
+            });
             return;
         }
 
@@ -1086,9 +1172,9 @@ public class BoardControl : UserControl
                 primaryTarget != null && primaryTarget.Kind == PieceKind.AirForce && !primaryTarget.IsHero &&
                 IsWithinFireRing(piece, toX, toY))
             {
-                KillTargetEnemies(piece, targetEnemies);
-                StartExplosionAnimation(new Point(toX, toY), new List<PieceView> { piece }, () =>
+                StartAntiAirInterceptAnimation(piece, oldX, oldY, toX, toY, targetEnemies, () =>
                 {
+                    KillTargetEnemies(piece, targetEnemies);
                     FinishTurnAfterMove(piece, toX, toY, primaryTarget, isFreeAction: true);
                 });
                 return;
@@ -1130,7 +1216,7 @@ public class BoardControl : UserControl
         // Di chuyển vị trí quân hoặc hiệu ứng bắn tầm xa tại chỗ
         if (targetEnemies.Count > 0 && isStandShoot)
         {
-            StartRangedShotAnimation(piece, oldX, oldY, toX, toY, () =>
+            StartRangedShotAnimation(piece, oldX, oldY, toX, toY, targetEnemies, primaryTarget?.Kind, () =>
             {
                 KillTargetEnemies(piece, targetEnemies);
                 FinishTurnAfterMove(piece, toX, toY, primaryTarget);
@@ -1140,10 +1226,42 @@ public class BoardControl : UserControl
 
         if (!isStandShoot)
         {
-            if (!TryResolveStackMove(piece, oldX, oldY, toX, toY, targetEnemies, !forcedCaptureMode.HasValue))
+            // Kiểm tra luật chữ thập của 2 Tư lệnh: nếu Tư lệnh đi qua hoặc dừng ở ô nằm trong chữ thập của Tư lệnh địch -> bị bắn hạ ngay tại ô giao
+            if (piece.Kind == PieceKind.Commander &&
+                FindCommanderCrossIntersection(piece, oldX, oldY, toX, toY, out var crossHitCell, out var shooterCmd) &&
+                shooterCmd != null)
+            {
+                piece.X = crossHitCell.X;
+                piece.Y = crossHitCell.Y;
+                StartCommanderDuelShotAnimation(shooterCmd, piece, crossHitCell, () =>
+                {
+                    piece.IsAlive = false;
+                    FinishTurnAfterMove(piece, crossHitCell.X, crossHitCell.Y, null);
+                });
+                return;
+            }
+
+            if (!TryChooseCarriedPassengers(piece, oldX, oldY, toX, toY, !forcedCaptureMode.HasValue, out var carried))
             {
                 return;
             }
+
+            if (targetEnemies.Count > 0)
+            {
+                StartUnitOccupyCaptureAnimation(piece, oldX, oldY, toX, toY, carried, targetEnemies, primaryTarget?.Kind, () =>
+                {
+                    CommitPieceMove(piece, carried, toX, toY, targetEnemies);
+                    FinishTurnAfterMove(piece, toX, toY, primaryTarget);
+                });
+                return;
+            }
+
+            StartUnitMoveAnimation(piece, oldX, oldY, toX, toY, carried, () =>
+            {
+                CommitPieceMove(piece, carried, toX, toY, targetEnemies);
+                FinishTurnAfterMove(piece, toX, toY, null);
+            });
+            return;
         }
         else if (targetEnemies.Count > 0)
         {
@@ -1153,7 +1271,7 @@ public class BoardControl : UserControl
         FinishTurnAfterMove(piece, toX, toY, primaryTarget);
     }
 
-    private bool TryResolveStackMove(PieceView piece, int oldX, int oldY, int toX, int toY, List<PieceView> targetEnemies, bool interactive)
+    private bool TryChooseCarriedPassengers(PieceView piece, int oldX, int oldY, int toX, int toY, bool interactive, out List<PieceView> carriedPassengers)
     {
         var stackedPassengers = Pieces.Where(p => p.X == oldX && p.Y == oldY && p.IsAlive &&
             p != piece && p.Side == piece.Side && CanCarry(piece.Kind, p.Kind)).ToList();
@@ -1171,30 +1289,38 @@ public class BoardControl : UserControl
             var selectedToCarry = ShowCarryPassengersDialog(piece, stackedPassengers, toX, toY);
             if (selectedToCarry == null)
             {
+                carriedPassengers = new();
                 return false; // Người chơi hủy nước đi
             }
-
-            if (targetEnemies.Count > 0)
-            {
-                KillTargetEnemies(piece, targetEnemies);
-            }
-
-            piece.X = toX;
-            piece.Y = toY;
-            foreach (var pass in selectedToCarry)
-            {
-                pass.X = toX;
-                pass.Y = toY;
-            }
+            carriedPassengers = selectedToCarry;
             return true;
         }
 
+        if (MoveStackTogether && IsCarrier(piece.Kind))
+        {
+            carriedPassengers = stackedPassengers;
+        }
+        else
+        {
+            carriedPassengers = new();
+        }
+        return true;
+    }
+
+    private void CommitPieceMove(PieceView piece, List<PieceView> carriedPassengers, int toX, int toY, List<PieceView> targetEnemies)
+    {
         if (targetEnemies.Count > 0)
         {
             KillTargetEnemies(piece, targetEnemies);
         }
-        MovePieceWithStack(piece, oldX, oldY, toX, toY);
-        return true;
+
+        piece.X = toX;
+        piece.Y = toY;
+        foreach (var pass in carriedPassengers)
+        {
+            pass.X = toX;
+            pass.Y = toY;
+        }
     }
 
     private List<PieceView>? ShowCarryPassengersDialog(PieceView carrier, List<PieceView> passengers, int toX, int toY)
@@ -1370,6 +1496,24 @@ public class BoardControl : UserControl
         return result;
     }
 
+    private static bool IsWarshipWaterStep(int x1, int y1, int x2, int y2)
+    {
+        bool end1Water = (x1 <= 2) || IsDeepRiver(x1, y1);
+        bool end2Water = (x2 <= 2) || IsDeepRiver(x2, y2);
+        if (!end1Water || !end2Water) return false;
+
+        // Nếu đi chéo 45°: ô vuông 1x1 mà đường chéo cắt qua chỉ là mặt nước khi nằm ngoài biển (minX < 2)
+        // hoặc nằm trong lòng sông Triều Dương (minY == 5); các góc như (3,5)-(2,4) hay (3,6)-(2,7) vướng đất liền.
+        if (x1 != x2 && y1 != y2)
+        {
+            int minX = Math.Min(x1, x2);
+            int minY = Math.Min(y1, y2);
+            return minX < 2 || minY == 5;
+        }
+
+        return true;
+    }
+
     private static bool HasLandOnPath(int fromX, int fromY, int toX, int toY)
     {
         int dx = Math.Sign(toX - fromX);
@@ -1377,9 +1521,11 @@ public class BoardControl : UserControl
         int steps = Math.Max(Math.Abs(toX - fromX), Math.Abs(toY - fromY));
         for (int step = 1; step <= steps; step++)
         {
+            int prevX = fromX + dx * (step - 1);
+            int prevY = fromY + dy * (step - 1);
             int cx = fromX + dx * step;
             int cy = fromY + dy * step;
-            if (cx > 2 && !IsDeepRiver(cx, cy))
+            if (!IsWarshipWaterStep(prevX, prevY, cx, cy))
             {
                 return true;
             }
@@ -1400,25 +1546,6 @@ public class BoardControl : UserControl
         }
     }
 
-    private void MovePieceWithStack(PieceView piece, int oldX, int oldY, int toX, int toY)
-    {
-        var passengers = new List<PieceView>();
-        if (MoveStackTogether && IsCarrier(piece.Kind))
-        {
-            passengers = Pieces.Where(p => p.X == oldX && p.Y == oldY && p.IsAlive &&
-                p != piece && p.Side == piece.Side && CanCarry(piece.Kind, p.Kind)).ToList();
-        }
-
-        piece.X = toX;
-        piece.Y = toY;
-
-        foreach (var pass in passengers)
-        {
-            pass.X = toX;
-            pass.Y = toY;
-        }
-    }
-
     private void StartExplosionAnimation(Point gridPos, List<PieceView> defenders, Action onComplete)
     {
         SelectedPiece = null;
@@ -1430,12 +1557,16 @@ public class BoardControl : UserControl
         explosionGridPos = gridPos;
         blinkingFireRingPieces = defenders.Distinct().ToList();
         animAttacker = null;
+        animCarriedPieces.Clear();
+        animTargetPieces.Clear();
+        animTargetKind = null;
+        animImpactProgress = 1.0f;
         pendingPostExplosionAction = onComplete;
         animationTimer.Start();
         Invalidate();
     }
 
-    private void StartAirForceBombingAnimation(PieceView attacker, int fromX, int fromY, int toX, int toY, Action onComplete)
+    private void StartAirForceBombingAnimation(PieceView attacker, int fromX, int fromY, int toX, int toY, List<PieceView> targets, Action onComplete)
     {
         SelectedPiece = null;
         ValidMoves.Clear();
@@ -1448,17 +1579,21 @@ public class BoardControl : UserControl
         animAttacker = attacker;
         animFromGrid = new Point(fromX, fromY);
         animToGrid = new Point(toX, toY);
+        animCarriedPieces.Clear();
+        animTargetPieces = targets.ToList();
+        animTargetKind = targets.FirstOrDefault()?.Kind;
+        animImpactProgress = 0.42f;
         pendingPostExplosionAction = onComplete;
         animationTimer.Start();
         Invalidate();
     }
 
-    private void StartRangedShotAnimation(PieceView attacker, int fromX, int fromY, int toX, int toY, Action onComplete)
+    private void StartAirForceOccupyAnimation(PieceView attacker, int fromX, int fromY, int toX, int toY, List<PieceView> carriedPieces, List<PieceView> targets, Action onComplete)
     {
         SelectedPiece = null;
         ValidMoves.Clear();
-        currentAnimation = BoardAnimationType.RangedShot;
-        currentAnimationDurationMs = 1100;
+        currentAnimation = BoardAnimationType.AirForceOccupy;
+        currentAnimationDurationMs = 950;
         isAnimatingExplosion = true;
         animationStartTime = DateTime.Now;
         explosionGridPos = new Point(toX, toY);
@@ -1466,6 +1601,162 @@ public class BoardControl : UserControl
         animAttacker = attacker;
         animFromGrid = new Point(fromX, fromY);
         animToGrid = new Point(toX, toY);
+        animCarriedPieces = carriedPieces.ToList();
+        animTargetPieces = targets.ToList();
+        animTargetKind = targets.FirstOrDefault()?.Kind;
+        animImpactProgress = 0.50f;
+        pendingPostExplosionAction = onComplete;
+        animationTimer.Start();
+        Invalidate();
+    }
+
+    private void StartAirForceKamikazeAnimation(PieceView attacker, int fromX, int fromY, int toX, int toY, List<PieceView> defenders, List<PieceView> targets, Action onComplete)
+    {
+        SelectedPiece = null;
+        ValidMoves.Clear();
+        currentAnimation = BoardAnimationType.AirForceKamikaze;
+        currentAnimationDurationMs = ExplosionDurationMs;
+        isAnimatingExplosion = true;
+        animationStartTime = DateTime.Now;
+        explosionGridPos = new Point(toX, toY);
+        blinkingFireRingPieces = defenders.Distinct().ToList();
+        animAttacker = attacker;
+        animFromGrid = new Point(fromX, fromY);
+        animToGrid = new Point(toX, toY);
+        animCarriedPieces.Clear();
+        animTargetPieces = targets.ToList();
+        animTargetKind = targets.FirstOrDefault()?.Kind;
+        animImpactProgress = 0.28f;
+        pendingPostExplosionAction = onComplete;
+        animationTimer.Start();
+        Invalidate();
+    }
+
+    private bool CanCommanderProjectCross(PieceView cmd)
+    {
+        if (!cmd.IsAlive) return false;
+        // Tư lệnh đang trên Hải quân ở ngoài biển (X < 2, không thể tự lên đất liền) thì không áp dụng vùng cấm chữ thập
+        bool onWarshipAtOpenSea = IsSea(cmd.X) && Pieces.Any(p =>
+            p.IsAlive && p.Side == cmd.Side && p.X == cmd.X && p.Y == cmd.Y && p.Kind == PieceKind.Warship);
+        return !onWarshipAtOpenSea;
+    }
+
+    private HashSet<Point> GetCommanderCrossCells(PieceView cmd, PieceView? ignorePiece = null)
+    {
+        var cells = new HashSet<Point>();
+        if (!CanCommanderProjectCross(cmd)) return cells;
+
+        for (int dir = 0; dir < 4; dir++)
+        {
+            for (int step = 1; step < Math.Max(COLS, ROWS); step++)
+            {
+                int tx = cmd.X + DirX4[dir] * step;
+                int ty = cmd.Y + DirY4[dir] * step;
+                if (!InBounds(tx, ty)) break;
+                if (IsSea(tx)) break;
+
+                var occs = GetPiecesAt(tx, ty).Where(p => p != ignorePiece).ToList();
+                if (occs.Count == 0)
+                {
+                    cells.Add(new Point(tx, ty));
+                }
+                else
+                {
+                    // Bị cản bởi mọi quân trừ Hải quân đang ở bờ biển (X == 2)
+                    bool onlyCoastalWarship = (tx == 2) && occs.All(p => p.Kind == PieceKind.Warship);
+                    if (onlyCoastalWarship)
+                    {
+                        cells.Add(new Point(tx, ty));
+                        continue;
+                    }
+                    break;
+                }
+            }
+        }
+        return cells;
+    }
+
+    private bool FindCommanderCrossIntersection(PieceView movingCmd, int fromX, int fromY, int toX, int toY,
+        out Point hitCell, out PieceView? enemyCommander)
+    {
+        hitCell = Point.Empty;
+        string enemySide = movingCmd.Side == "red" ? "blue" : "red";
+        enemyCommander = Pieces.FirstOrDefault(p => p.IsAlive && p.Side == enemySide && p.Kind == PieceKind.Commander);
+        if (enemyCommander == null) return false;
+
+        // Nếu Tư lệnh đang chủ động ăn trực tiếp Tư lệnh địch -> thắng chứ không bị bắn ngược
+        if (toX == enemyCommander.X && toY == enemyCommander.Y) return false;
+
+        if (!CanCommanderProjectCross(enemyCommander)) return false;
+
+        var crossCells = GetCommanderCrossCells(enemyCommander, ignorePiece: movingCmd);
+        int dx = Math.Sign(toX - fromX);
+        int dy = Math.Sign(toY - fromY);
+        int steps = Math.Max(Math.Abs(toX - fromX), Math.Abs(toY - fromY));
+
+        for (int step = 1; step <= steps; step++)
+        {
+            int cx = fromX + dx * step;
+            int cy = fromY + dy * step;
+
+            // Nếu ô đích (cx, cy) có phương tiện chở hoặc Sở chỉ huy cùng phe -> Tư lệnh được che chắn, không sợ luật chữ thập
+            if (cx == toX && cy == toY)
+            {
+                bool protectedAtDest = Pieces.Any(p => p.IsAlive && p.Side == movingCmd.Side && p != movingCmd &&
+                    p.X == cx && p.Y == cy && (IsCarrier(p.Kind) || p.Kind == PieceKind.Headquarter));
+                if (protectedAtDest) continue;
+            }
+
+            var pt = new Point(cx, cy);
+            if (crossCells.Contains(pt))
+            {
+                hitCell = pt;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void StartCommanderDuelShotAnimation(PieceView shooterCmd, PieceView victimCmd, Point hitCell, Action onComplete)
+    {
+        SelectedPiece = null;
+        ValidMoves.Clear();
+        currentAnimation = BoardAnimationType.CommanderDuelShot;
+        currentAnimationDurationMs = 1500;
+        isAnimatingExplosion = true;
+        animationStartTime = DateTime.Now;
+        explosionGridPos = hitCell;
+        blinkingFireRingPieces.Clear();
+        animAttacker = shooterCmd;
+        animFromGrid = new Point(shooterCmd.X, shooterCmd.Y);
+        animToGrid = hitCell;
+        animCarriedPieces.Clear();
+        animTargetPieces.Clear();
+        animTargetKind = null;
+        animImpactProgress = 1.0f;
+        pendingPostExplosionAction = onComplete;
+        animationTimer.Start();
+        Invalidate();
+    }
+
+    private void StartRangedShotAnimation(PieceView attacker, int fromX, int fromY, int toX, int toY, List<PieceView> targets, PieceKind? targetKind, Action onComplete)
+    {
+        SelectedPiece = null;
+        ValidMoves.Clear();
+        currentAnimation = BoardAnimationType.RangedShot;
+        currentAnimationDurationMs = attacker.Kind is PieceKind.Artillery or PieceKind.Rocket ? 1200 : 1000;
+        isAnimatingExplosion = true;
+        animationStartTime = DateTime.Now;
+        explosionGridPos = new Point(toX, toY);
+        blinkingFireRingPieces.Clear();
+        animAttacker = attacker;
+        animFromGrid = new Point(fromX, fromY);
+        animToGrid = new Point(toX, toY);
+        animCarriedPieces.Clear();
+        animTargetPieces = targets.ToList();
+        animTargetKind = targetKind;
+        animImpactProgress = 0.40f;
         pendingPostExplosionAction = onComplete;
         animationTimer.Start();
         Invalidate();
@@ -1540,7 +1831,64 @@ public class BoardControl : UserControl
 
     private void FinishTurnAfterMove(PieceView piece, int toX, int toY, PieceView? primaryTarget, bool isFreeAction = false)
     {
-        EvaluateHeroPromotions(piece);
+        // 1. Nếu Tư lệnh hoặc quân chở Tư lệnh tự đưa mình vào thế bị quân đối phương chiếu:
+        //    phong anh hùng ngay cho (các) quân đang chiếu và thực hiện animation kết liễu Tư lệnh.
+        var myCmd = Pieces.FirstOrDefault(p => p.IsAlive && p.Side == piece.Side && p.Kind == PieceKind.Commander);
+        if (myCmd != null && (piece == myCmd || (myCmd.X == piece.X && myCmd.Y == piece.Y)))
+        {
+            string enemySide = piece.Side == "red" ? "blue" : "red";
+            var checkingEnemies = Pieces
+                .Where(p => p.IsAlive && p.Side == enemySide && CanPieceThreatenSquare(p, myCmd.X, myCmd.Y))
+                .ToList();
+
+            if (checkingEnemies.Count > 0)
+            {
+                var toPromote = checkingEnemies
+                    .Where(p => !p.IsHero && p.Kind != PieceKind.Commander && p.Kind != PieceKind.Headquarter)
+                    .ToList();
+
+                Action runExecution = () =>
+                {
+                    StartCommanderExecutionAnimation(checkingEnemies, myCmd, () =>
+                    {
+                        myCmd.IsAlive = false;
+                        FinalizeTurnState(piece, toX, toY, primaryTarget, isFreeAction);
+                    });
+                };
+
+                if (toPromote.Count > 0)
+                {
+                    StartHeroPromotionAnimation(toPromote, () =>
+                    {
+                        ApplyHeroPromotions(toPromote);
+                        runExecution();
+                    });
+                }
+                else
+                {
+                    runExecution();
+                }
+                return;
+            }
+        }
+
+        // 2. Kiểm tra phong anh hùng cho tất cả quân chiếu Tư lệnh địch (kể cả quân đang ở trên quân chở) hoặc quân cuối cùng bảo vệ Tư lệnh
+        var newlyPromoted = CollectPendingHeroPromotions(piece);
+        if (newlyPromoted.Count > 0)
+        {
+            StartHeroPromotionAnimation(newlyPromoted, () =>
+            {
+                ApplyHeroPromotions(newlyPromoted);
+                FinalizeTurnState(piece, toX, toY, primaryTarget, isFreeAction);
+            });
+            return;
+        }
+
+        FinalizeTurnState(piece, toX, toY, primaryTarget, isFreeAction);
+    }
+
+    private void FinalizeTurnState(PieceView piece, int toX, int toY, PieceView? primaryTarget, bool isFreeAction)
+    {
         if (isFreeAction)
         {
             SelectedPiece = null;
@@ -1550,37 +1898,42 @@ public class BoardControl : UserControl
             return;
         }
 
+        bool anyCommanderDead = Pieces.Any(p => p.Kind == PieceKind.Commander && !p.IsAlive);
+
         if (!isInDeployment)
         {
-            var remaining = pendingOtherStackPieces
-                .Where(p => p.IsAlive && p.X == pendingMoveOriginX && p.Y == pendingMoveOriginY &&
-                            (p.Kind != PieceKind.Headquarter || p.IsHero) &&
-                            (!IsSea(pendingMoveOriginX) || p.Kind == PieceKind.Warship))
-                .ToList();
-
-            // Hải quân chở quân từ ô biển (X < 2) cập bến bờ biển (X == 2) hoặc bờ sông -> các quân được chở có lượt dàn trận
-            if (remaining.Count == 0 && piece.Kind == PieceKind.Warship && IsSea(pendingMoveOriginX) &&
-                (toX == 2 || IsDeepRiver(toX, toY)))
+            if (!anyCommanderDead)
             {
-                remaining = pendingOtherStackPieces
-                    .Where(p => p.IsAlive && p.X == toX && p.Y == toY &&
-                                (p.Kind != PieceKind.Headquarter || p.IsHero))
+                var remaining = pendingOtherStackPieces
+                    .Where(p => p.IsAlive && p.X == pendingMoveOriginX && p.Y == pendingMoveOriginY &&
+                                (p.Kind != PieceKind.Headquarter || p.IsHero) &&
+                                (!IsSea(pendingMoveOriginX) || p.Kind == PieceKind.Warship))
                     .ToList();
-            }
 
-            if (remaining.Count > 0 && !pendingMoveIsBot && pendingPreMoveSnapshot != null)
-            {
-                isInDeployment = true;
-                deploymentHistory.Clear();
-                deploymentHistory.Push(pendingPreMoveSnapshot);
-                deploymentPendingPieces.Clear();
-                deploymentPendingPieces.AddRange(remaining);
-                SelectedPiece = null;
-                ValidMoves.Clear();
-                Invalidate();
-                OnDeploymentStateChanged?.Invoke();
-                OnPieceMoved?.Invoke(piece, toX, toY, primaryTarget);
-                return;
+                // Hải quân chở quân từ ô biển (X < 2) cập bến bờ biển (X == 2) hoặc bờ sông -> các quân được chở có lượt dàn trận
+                if (remaining.Count == 0 && piece.Kind == PieceKind.Warship && IsSea(pendingMoveOriginX) &&
+                    (toX == 2 || IsDeepRiver(toX, toY)))
+                {
+                    remaining = pendingOtherStackPieces
+                        .Where(p => p.IsAlive && p.X == toX && p.Y == toY &&
+                                    (p.Kind != PieceKind.Headquarter || p.IsHero))
+                        .ToList();
+                }
+
+                if (remaining.Count > 0 && !pendingMoveIsBot && pendingPreMoveSnapshot != null)
+                {
+                    isInDeployment = true;
+                    deploymentHistory.Clear();
+                    deploymentHistory.Push(pendingPreMoveSnapshot);
+                    deploymentPendingPieces.Clear();
+                    deploymentPendingPieces.AddRange(remaining);
+                    SelectedPiece = null;
+                    ValidMoves.Clear();
+                    Invalidate();
+                    OnDeploymentStateChanged?.Invoke();
+                    OnPieceMoved?.Invoke(piece, toX, toY, primaryTarget);
+                    return;
+                }
             }
 
             CurrentTurn = CurrentTurn == "red" ? "blue" : "red";
@@ -1608,19 +1961,25 @@ public class BoardControl : UserControl
 
     /// <summary>
     /// Quy tắc Quân Anh Hùng theo Rule.pdf:
-    /// 1) Quân trực tiếp chiếu Tư lệnh đối phương được phong Anh hùng (+1 tầm, +10đ, đi chéo 45°, máy bay tàng hình)
+    /// 1) Mọi quân đang trực tiếp chiếu Tư lệnh đối phương (kể cả quân đang ngồi trên quân chở) được phong Anh hùng (+1 tầm, +10đ, đi chéo 45°, máy bay tàng hình)
     /// 2) Quân cuối cùng còn lại bảo vệ Tư lệnh của mỗi bên cũng được phong Anh hùng (kể cả Sở chỉ huy)
     /// </summary>
-    private void EvaluateHeroPromotions(PieceView movedPiece)
+    private List<PieceView> CollectPendingHeroPromotions(PieceView movedPiece)
     {
-        if (movedPiece.IsAlive && !movedPiece.IsHero && movedPiece.Kind != PieceKind.Commander && movedPiece.Kind != PieceKind.Headquarter)
+        var promoted = new List<PieceView>();
+
+        string enemySide = movedPiece.Side == "red" ? "blue" : "red";
+        var enemyCmd = Pieces.FirstOrDefault(p => p.Side == enemySide && p.Kind == PieceKind.Commander && p.IsAlive);
+        if (enemyCmd != null)
         {
-            string enemySide = movedPiece.Side == "red" ? "blue" : "red";
-            var enemyCmd = Pieces.FirstOrDefault(p => p.Side == enemySide && p.Kind == PieceKind.Commander && p.IsAlive);
-            if (enemyCmd != null && GetValidMoves(movedPiece).Any(m => m.X == enemyCmd.X && m.Y == enemyCmd.Y))
+            foreach (var p in Pieces)
             {
-                movedPiece.IsHero = true;
-                movedPiece.Score += 10;
+                if (!p.IsAlive || p.IsHero || p.Side != movedPiece.Side) continue;
+                if (p.Kind == PieceKind.Commander || p.Kind == PieceKind.Headquarter) continue;
+                if (CanPieceThreatenSquare(p, enemyCmd.X, enemyCmd.Y))
+                {
+                    promoted.Add(p);
+                }
             }
         }
 
@@ -1631,8 +1990,21 @@ public class BoardControl : UserControl
             var defenders = Pieces.Where(p => p.Side == side && p.IsAlive && p.Kind != PieceKind.Commander).ToList();
             if (defenders.Count == 1 && !defenders[0].IsHero)
             {
-                defenders[0].IsHero = true;
-                defenders[0].Score += 10;
+                promoted.Add(defenders[0]);
+            }
+        }
+
+        return promoted.Distinct().ToList();
+    }
+
+    private static void ApplyHeroPromotions(List<PieceView> pieces)
+    {
+        foreach (var p in pieces)
+        {
+            if (p.IsAlive && !p.IsHero)
+            {
+                p.IsHero = true;
+                p.Score += 10;
             }
         }
     }
@@ -1761,21 +2133,19 @@ public class BoardControl : UserControl
             DrawFireThreatCircles(g, SelectedPiece, isInspected: false);
         }
 
-        // Khi chọn Không quân: hiển thị tất cả vành đai lửa phòng không của đối phương (Cao xạ, Tên lửa, Tàu chiến)
-        if (SelectedPiece != null && SelectedPiece.IsAlive && SelectedPiece.Kind == PieceKind.AirForce)
-            // Khi chọn Không quân thường: hiển thị tất cả vành đai lửa phòng không của đối phương (Không quân Anh hùng tàng hình -> không cần hiện)
-            if (SelectedPiece != null && SelectedPiece.IsAlive && SelectedPiece.Kind == PieceKind.AirForce && !SelectedPiece.IsHero)
+        // Khi chọn Không quân thường: hiển thị tất cả vành đai lửa phòng không của đối phương (Không quân Anh hùng tàng hình -> không cần hiện)
+        if (SelectedPiece != null && SelectedPiece.IsAlive && SelectedPiece.Kind == PieceKind.AirForce && !SelectedPiece.IsHero)
+        {
+            var enemyAirDefenders = Pieces.Where(p => p.IsAlive && p.Side != SelectedPiece.Side &&
+                (p.Kind == PieceKind.AntiAir || p.Kind == PieceKind.Rocket || p.Kind == PieceKind.Warship));
+            foreach (var defender in enemyAirDefenders)
             {
-                var enemyAirDefenders = Pieces.Where(p => p.IsAlive && p.Side != SelectedPiece.Side &&
-                    (p.Kind == PieceKind.AntiAir || p.Kind == PieceKind.Rocket || p.Kind == PieceKind.Warship));
-                foreach (var defender in enemyAirDefenders)
+                if (defender != InspectedFirePiece)
                 {
-                    if (defender != InspectedFirePiece)
-                    {
-                        DrawFireThreatCircles(g, defender, isInspected: false);
-                    }
+                    DrawFireThreatCircles(g, defender, isInspected: false);
                 }
             }
+        }
 
         // Khi người chơi click chuột phải vào bất kỳ quân có vành đai lửa (cả 2 bên đều xem được)
         if (InspectedFirePiece != null && InspectedFirePiece.IsAlive && InspectedFirePiece != SelectedPiece)
@@ -1879,8 +2249,21 @@ public class BoardControl : UserControl
         }
 
         // 10. Vẽ TẤT CẢ CÁC QUÂN CỜ CÒN SỐNG (Bao gồm hiệu ứng xếp chồng)
+        float animProgress = isAnimatingExplosion
+            ? Math.Clamp((float)((DateTime.Now - animationStartTime).TotalMilliseconds / currentAnimationDurationMs), 0f, 1f)
+            : 0f;
+
+        bool hideAnimAttacker = currentAnimation == BoardAnimationType.AirForceBombing ||
+            currentAnimation == BoardAnimationType.AirForceOccupy ||
+            currentAnimation == BoardAnimationType.AirForceKamikaze ||
+            currentAnimation == BoardAnimationType.UnitMove ||
+            currentAnimation == BoardAnimationType.UnitOccupyCapture;
+        bool hideImpactedTargets = isAnimatingExplosion && animProgress >= animImpactProgress && animTargetPieces.Count > 0;
+
         var aliveGroups = Pieces
-            .Where(p => p.IsAlive && !(currentAnimation == BoardAnimationType.AirForceBombing && p == animAttacker))
+            .Where(p => p.IsAlive &&
+                !(hideAnimAttacker && (p == animAttacker || animCarriedPieces.Contains(p))) &&
+                !(hideImpactedTargets && animTargetPieces.Contains(p)))
             .GroupBy(p => new Point(p.X, p.Y));
         foreach (var group in aliveGroups)
         {
@@ -1928,21 +2311,52 @@ public class BoardControl : UserControl
             }
         }
 
-        // 10.5. Vẽ HIỆU ỨNG 2D (Nổ vành đai lửa / Không quân ném bom bay đi-về / Bắn tầm xa)
+        // 10.5. Vẽ HIỆU ỨNG 2D (Di chuyển / Ăn quân theo từng binh chủng / Nổ vành đai lửa)
         if (isAnimatingExplosion)
         {
-            float progress = Math.Clamp((float)((DateTime.Now - animationStartTime).TotalMilliseconds / currentAnimationDurationMs), 0f, 1f);
             if (currentAnimation == BoardAnimationType.FireRingExplosion && explosionGridPos.HasValue)
             {
-                DrawExplosion2D(g, explosionGridPos.Value, progress);
+                DrawExplosion2D(g, explosionGridPos.Value, animProgress);
             }
             else if (currentAnimation == BoardAnimationType.AirForceBombing && animAttacker != null)
             {
-                DrawAirForceBombing2D(g, animAttacker, animFromGrid, animToGrid, progress);
+                DrawAirForceBombing2D(g, animAttacker, animFromGrid, animToGrid, animProgress);
+            }
+            else if (currentAnimation == BoardAnimationType.AirForceOccupy && animAttacker != null)
+            {
+                DrawAirForceOccupy2D(g, animAttacker, animCarriedPieces, animFromGrid, animToGrid, animProgress);
+            }
+            else if (currentAnimation == BoardAnimationType.AirForceKamikaze && animAttacker != null)
+            {
+                DrawAirForceKamikaze2D(g, animAttacker, animFromGrid, animToGrid, animProgress);
             }
             else if (currentAnimation == BoardAnimationType.RangedShot && animAttacker != null)
             {
-                DrawRangedShot2D(g, animFromGrid, animToGrid, progress);
+                DrawUnitRangedShot2D(g, animAttacker, animFromGrid, animToGrid, animTargetKind, animProgress);
+            }
+            else if (currentAnimation == BoardAnimationType.CommanderDuelShot && animAttacker != null)
+            {
+                DrawCommanderDuelShot2D(g, animFromGrid, animToGrid, animProgress);
+            }
+            else if (currentAnimation == BoardAnimationType.UnitMove && animAttacker != null)
+            {
+                DrawUnitMove2D(g, animAttacker, animCarriedPieces, animFromGrid, animToGrid, animProgress);
+            }
+            else if (currentAnimation == BoardAnimationType.UnitOccupyCapture && animAttacker != null)
+            {
+                DrawUnitOccupyCapture2D(g, animAttacker, animCarriedPieces, animFromGrid, animToGrid, animTargetKind, animProgress);
+            }
+            else if (currentAnimation == BoardAnimationType.AntiAirIntercept && animAttacker != null)
+            {
+                DrawAntiAirIntercept2D(g, animAttacker, animFromGrid, animToGrid, animProgress);
+            }
+            else if (currentAnimation == BoardAnimationType.HeroPromotion && animHeroPromotedPieces.Count > 0)
+            {
+                DrawHeroPromotion2D(g, animHeroPromotedPieces, animProgress);
+            }
+            else if (currentAnimation == BoardAnimationType.CommanderCheckExecution && animExecutionShooters.Count > 0)
+            {
+                DrawCommanderExecution2D(g, animExecutionShooters, animToGrid, animProgress);
             }
         }
 
@@ -2089,6 +2503,76 @@ public class BoardControl : UserControl
         }
     }
 
+    private void DrawAirForceOccupy2D(Graphics g, PieceView plane, List<PieceView> carriedPieces, Point fromGrid, Point toGrid, float progress)
+    {
+        var pFrom = GridToScreen(fromGrid.X, fromGrid.Y);
+        var pTo = GridToScreen(toGrid.X, toGrid.Y);
+
+        using (var pathPen = new Pen(Color.FromArgb(140, 241, 196, 15), 2.0f) { DashStyle = DashStyle.Dash })
+        {
+            g.DrawLine(pathPen, pFrom, pTo);
+        }
+
+        // Bay thẳng tới ô đích (0.0 -> 0.55) rồi hạ cánh chiếm đóng (0.55 -> 1.0)
+        float tPos = Math.Clamp(progress / 0.55f, 0f, 1f);
+        float curX = pFrom.X + (pTo.X - pFrom.X) * tPos;
+        float curY = pFrom.Y + (pTo.Y - pFrom.Y) * tPos;
+        float altitude = (float)Math.Sin(tPos * Math.PI);
+        float scale = 1f + 0.18f * altitude;
+        float shadowOffset = 4f + 10f * altitude;
+
+        DrawJetContrails(g, pFrom, new PointF(curX, curY), progress);
+
+        if (progress >= 0.50f)
+        {
+            float expProg = Math.Clamp((progress - 0.50f) / 0.50f, 0f, 1f);
+            DrawExplosion2D(g, toGrid, expProg, "KHÔNG KÍCH CHIẾM ĐÓNG!");
+        }
+
+        DrawMovingPieceWithPassengers(g, plane, carriedPieces, curX, curY, scale, shadowOffset);
+    }
+
+    private void DrawAirForceKamikaze2D(Graphics g, PieceView plane, Point fromGrid, Point toGrid, float progress)
+    {
+        var pFrom = GridToScreen(fromGrid.X, fromGrid.Y);
+        var pTo = GridToScreen(toGrid.X, toGrid.Y);
+
+        // 0.0 -> 0.28: Máy bay lao thẳng vào mục tiêu kèm vệt lửa đỏ cam
+        if (progress <= 0.30f)
+        {
+            float tPos = Math.Clamp(progress / 0.28f, 0f, 1f);
+            float curX = pFrom.X + (pTo.X - pFrom.X) * tPos;
+            float curY = pFrom.Y + (pTo.Y - pFrom.Y) * tPos;
+
+            using (var firePen = new Pen(Color.FromArgb(200, 231, 76, 60), 3.0f) { DashStyle = DashStyle.Dash })
+            {
+                g.DrawLine(firePen, pFrom, new PointF(curX, curY));
+            }
+
+            for (int i = 1; i <= 4; i++)
+            {
+                float lag = Math.Max(0f, tPos - i * 0.05f);
+                float sx = pFrom.X + (pTo.X - pFrom.X) * lag;
+                float sy = pFrom.Y + (pTo.Y - pFrom.Y) * lag;
+                int sAlpha = 180 - i * 35;
+                float sr = 6.5f - i * 0.9f;
+                using var flameBrush = new SolidBrush(Color.FromArgb(sAlpha, 255, 130, 30));
+                g.FillEllipse(flameBrush, sx - sr, sy - sr, sr * 2, sr * 2);
+            }
+
+            int size = (int)(Math.Min(cellWidth, cellHeight) * 0.86);
+            var rect = new Rectangle((int)curX - size / 2, (int)curY - size / 2, size, size);
+            plane.Draw(g, rect);
+        }
+
+        // 0.28 -> 1.0: Vụ nổ cảm tử 2D tại mục tiêu
+        if (progress >= 0.28f)
+        {
+            float expProg = Math.Clamp((progress - 0.28f) / 0.72f, 0f, 1f);
+            DrawExplosion2D(g, toGrid, expProg, "CẢM TỬ!");
+        }
+    }
+
     private void DrawAirForceBombing2D(Graphics g, PieceView plane, Point fromGrid, Point toGrid, float progress)
     {
         var pFrom = GridToScreen(fromGrid.X, fromGrid.Y);
@@ -2107,17 +2591,23 @@ public class BoardControl : UserControl
 
         float curX = pFrom.X + (pTo.X - pFrom.X) * tPos;
         float curY = pFrom.Y + (pTo.Y - pFrom.Y) * tPos;
+        float altitude = 0.35f + 0.65f * (float)Math.Sin(progress * Math.PI);
+        float scale = 1f + 0.16f * altitude;
+        float shadowOffset = 4f + 10f * altitude;
 
-        // Vệt khói trắng mờ phía sau máy bay
-        for (int i = 1; i <= 4; i++)
+        DrawJetContrails(g, pFrom, new PointF(curX, curY), progress);
+
+        // Bom thả xuống ngay trước khoảnh khắc nổ (0.28 -> 0.41)
+        if (progress >= 0.28f && progress < 0.41f)
         {
-            float lag = Math.Max(0f, tPos - i * 0.06f);
-            float sx = pFrom.X + (pTo.X - pFrom.X) * lag;
-            float sy = pFrom.Y + (pTo.Y - pFrom.Y) * lag;
-            int sAlpha = 130 - i * 25;
-            float sr = 6f - i * 0.8f;
-            using var smokeBrush = new SolidBrush(Color.FromArgb(sAlpha, 240, 245, 255));
-            g.FillEllipse(smokeBrush, sx - sr, sy - sr, sr * 2, sr * 2);
+            float bombT = (progress - 0.28f) / 0.13f;
+            float bx = curX + (pTo.X - curX) * bombT;
+            float by = curY + (pTo.Y - curY) * bombT + bombT * 6f;
+            float br = 5.5f - bombT * 1.5f;
+            using var bombBrush = new SolidBrush(Color.FromArgb(240, 40, 45, 50));
+            using var finPen = new Pen(Color.FromArgb(220, 231, 76, 60), 1.8f);
+            g.FillEllipse(bombBrush, bx - br, by - br, br * 2, br * 2);
+            g.DrawLine(finPen, bx, by - br, bx - 3, by - br - 4);
         }
 
         // 3. Nổ 2D tại mục tiêu từ lúc máy bay chạm đích (progress >= 0.40)
@@ -2127,62 +2617,45 @@ public class BoardControl : UserControl
             DrawExplosion2D(g, toGrid, expProg, "NÉM BOM!");
         }
 
-        // 4. Vẽ quân Không quân đang bay trên không
-        int size = (int)(Math.Min(cellWidth, cellHeight) * 0.86);
-        var rect = new Rectangle((int)curX - size / 2, (int)curY - size / 2, size, size);
-        plane.Draw(g, rect);
+        // 4. Vẽ quân Không quân đang bay trên không kèm bóng đổ
+        DrawMovingPieceWithPassengers(g, plane, new List<PieceView>(), curX, curY, scale, shadowOffset);
     }
 
-    private void DrawRangedShot2D(Graphics g, Point fromGrid, Point toGrid, float progress)
+    private void DrawCommanderDuelShot2D(Graphics g, Point fromGrid, Point toGrid, float progress)
     {
         var pFrom = GridToScreen(fromGrid.X, fromGrid.Y);
         var pTo = GridToScreen(toGrid.X, toGrid.Y);
         float baseSize = Math.Min(cellWidth, cellHeight);
 
-        // 1. Tia lửa đầu nòng & sóng giật quanh quân bắn (0.0 -> 0.45)
+        // 1. Vẽ đường ngắm chữ thập & tia đạn từ Tư lệnh bắn sang ô giao (0.0 -> 0.50)
+        using (var aimPen = new Pen(Color.FromArgb(140, 231, 76, 60), 2.0f) { DashStyle = DashStyle.Dash })
+        {
+            g.DrawLine(aimPen, pFrom, pTo);
+        }
+
         if (progress <= 0.45f)
         {
             float muzzleT = progress / 0.45f;
-            int mAlpha = Math.Clamp((int)(240 * (1f - muzzleT)), 0, 255);
+            int mAlpha = Math.Clamp((int)(255 * (1f - muzzleT)), 0, 255);
+            float flashR = baseSize * 0.42f * (1f - muzzleT * 0.4f);
+            DrawStarburst(g, pFrom, 10, flashR, flashR * 0.45f, Color.FromArgb(mAlpha, 255, 215, 0));
 
-            float recoilR = baseSize * (0.35f + muzzleT * 0.45f);
-            using (var recoilPen = new Pen(Color.FromArgb(mAlpha, 255, 200, 60), 2.5f))
-            {
-                g.DrawEllipse(recoilPen, pFrom.X - recoilR, pFrom.Y - recoilR, recoilR * 2, recoilR * 2);
-            }
-
-            float flashR = baseSize * 0.34f * (1f - muzzleT * 0.5f);
-            DrawStarburst(g, pFrom, 8, flashR, flashR * 0.45f, Color.FromArgb(mAlpha, 255, 220, 80));
-        }
-
-        // 2. Đường đạn / tên lửa bay tới mục tiêu (0.0 -> 0.35)
-        if (progress <= 0.38f)
-        {
             float projT = Math.Clamp(progress / 0.35f, 0f, 1f);
-            float tailT = Math.Max(0f, projT - 0.32f);
-
+            float tailT = Math.Max(0f, projT - 0.35f);
             var headPt = new PointF(pFrom.X + (pTo.X - pFrom.X) * projT, pFrom.Y + (pTo.Y - pFrom.Y) * projT);
             var tailPt = new PointF(pFrom.X + (pTo.X - pFrom.X) * tailT, pFrom.Y + (pTo.Y - pFrom.Y) * tailT);
 
-            using (var trailPen = new Pen(Color.FromArgb(220, 255, 140, 30), 4.0f))
-            {
-                g.DrawLine(trailPen, tailPt, headPt);
-            }
-            using (var corePen = new Pen(Color.FromArgb(255, 255, 255, 220), 2.0f))
-            {
-                g.DrawLine(corePen, tailPt, headPt);
-            }
-            using (var headBrush = new SolidBrush(Color.FromArgb(255, 255, 240, 120)))
-            {
-                g.FillEllipse(headBrush, headPt.X - 5, headPt.Y - 5, 10, 10);
-            }
+            using var beamPen = new Pen(Color.FromArgb(240, 255, 80, 40), 5.0f);
+            using var corePen = new Pen(Color.FromArgb(255, 255, 245, 180), 2.2f);
+            g.DrawLine(beamPen, tailPt, headPt);
+            g.DrawLine(corePen, tailPt, headPt);
         }
 
-        // 3. Nổ 2D tại mục tiêu (0.35 -> 1.0)
+        // 2. Vụ nổ 2D kết liễu tại ô giao với chữ thập (0.35 -> 1.0)
         if (progress >= 0.35f)
         {
             float expProg = Math.Clamp((progress - 0.35f) / 0.65f, 0f, 1f);
-            DrawExplosion2D(g, toGrid, expProg, "TRÚNG ĐÍCH!");
+            DrawExplosion2D(g, toGrid, expProg, "BẮN HẠ TƯ LỆNH!");
         }
     }
 
