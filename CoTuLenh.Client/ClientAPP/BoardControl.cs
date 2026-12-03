@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Text.Json;
 using System.Windows.Forms;
 
 namespace ClientAPP;
@@ -37,6 +38,26 @@ public partial class BoardControl : UserControl
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     [System.ComponentModel.Browsable(false)]
+    public bool IsOnlineMode { get; set; } = false; // Khi đấu Online qua Server, chỉ đi được quân phe mình khi tới lượt
+
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    [System.ComponentModel.Browsable(false)]
+    public bool NetworkMode
+    {
+        get => IsOnlineMode;
+        set => IsOnlineMode = value;
+    }
+
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    [System.ComponentModel.Browsable(false)]
+    public bool InputEnabled { get; set; } = true;
+
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    [System.ComponentModel.Browsable(false)]
+    public bool IsMovePending { get; private set; }
+
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    [System.ComponentModel.Browsable(false)]
     public CaptureMode CurrentCaptureMode { get; set; } = CaptureMode.Occupy;
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -48,6 +69,8 @@ public partial class BoardControl : UserControl
     public PieceView? InspectedFirePiece { get; private set; } // Quân đang soi vành đai lửa bằng chuột phải
 
     public event Action<PieceView, int, int, PieceView?>? OnPieceMoved;
+    public event Action<PieceView, int, int, CaptureMode, bool>? OnOnlineMoveRequested;
+    public event Action<MoveRequest>? OnMoveRequested;
     public event Action<PieceView, int, int, PieceView?>? OnFreeAntiAirStrike;
     public event Action<PieceView?>? OnPieceSelected;
     public event Action<CaptureMode>? OnCaptureModeChanged;
@@ -80,6 +103,7 @@ public partial class BoardControl : UserControl
     private List<PieceView> pendingOtherStackPieces = new();
     private DeploymentStepSnapshot? pendingPreMoveSnapshot = null;
     private bool pendingMoveIsBot = false;
+    private bool isOnlineCanUndoDeployment = false;
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     [System.ComponentModel.Browsable(false)]
@@ -91,7 +115,7 @@ public partial class BoardControl : UserControl
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     [System.ComponentModel.Browsable(false)]
-    public bool CanUndoDeployment => deploymentHistory.Count > 0;
+    public bool CanUndoDeployment => IsOnlineMode ? isOnlineCanUndoDeployment : deploymentHistory.Count > 0;
 
     private Point? hoverGrid = null;
     private int cellWidth = 50;
@@ -454,6 +478,8 @@ public partial class BoardControl : UserControl
     public void SelectSpecificPiece(PieceView piece)
     {
         if (isAnimatingExplosion || !piece.IsAlive) return;
+        if (IsOnlineMode && (!InputEnabled || IsMovePending || CurrentTurn != PlayerSide || piece.Side != PlayerSide)) return;
+        if (isInDeployment && !deploymentPendingPieces.Contains(piece)) return;
         SelectedPiece = piece;
         ValidMoves = GetValidMoves(piece);
         OnPieceSelected?.Invoke(piece);
@@ -1012,6 +1038,120 @@ public partial class BoardControl : UserControl
 
         var piece = Pieces.FirstOrDefault(p => p.PieceId == pieceId && p.IsAlive);
         if (piece == null) return;
+
+        if (IsOnlineMode)
+        {
+            if (!InputEnabled || IsMovePending || CurrentTurn != PlayerSide || piece.Side != PlayerSide) return;
+            if (isInDeployment && !deploymentPendingPieces.Contains(piece)) return;
+            if (!GetValidMoves(piece).Any(m => m.X == toX && m.Y == toY)) return;
+
+            var targetEnemiesOnline = GetPiecesAt(toX, toY).Where(p => p.Side != piece.Side).ToList();
+            var primaryOnline = targetEnemiesOnline.FirstOrDefault();
+            CaptureMode chosenCaptureMode = forcedCaptureMode ?? CurrentCaptureMode;
+            bool willRelocate = true;
+
+            if (piece.Kind == PieceKind.AirForce)
+            {
+                if (targetEnemiesOnline.Count > 0 && primaryOnline != null)
+                {
+                    bool canReach = CanAirForceReachTarget(piece, piece.X, piece.Y, toX, toY,
+                        out _, out _, out var defendersAtTarget);
+                    if (!canReach || (defendersAtTarget.Count > 0 && !piece.IsHero))
+                    {
+                        willRelocate = false;
+                    }
+                    else if (primaryOnline.Kind == PieceKind.AirForce)
+                    {
+                        chosenCaptureMode = CaptureMode.Occupy;
+                        willRelocate = true;
+                    }
+                    else if (IsSea(toX))
+                    {
+                        chosenCaptureMode = CaptureMode.StandStill;
+                        willRelocate = false;
+                    }
+                    else
+                    {
+                        if (!forcedCaptureMode.HasValue && FindForm() != null)
+                        {
+                            var chosen = ShowAirForceCaptureDialog(primaryOnline.DisplayName, toX, toY);
+                            if (!chosen.HasValue) return;
+                            chosenCaptureMode = chosen.Value;
+                        }
+                        willRelocate = chosenCaptureMode == CaptureMode.Occupy;
+                    }
+                }
+                else
+                {
+                    var (edgeCell, _) = FindFirstFireRingIntersectionOnFlight(piece, piece.X, piece.Y, toX, toY);
+                    if (edgeCell.HasValue && !piece.IsHero) willRelocate = false;
+                }
+            }
+            else if (targetEnemiesOnline.Count > 0)
+            {
+                if ((piece.Kind == PieceKind.AntiAir || piece.Kind == PieceKind.Rocket || piece.Kind == PieceKind.Warship) &&
+                    primaryOnline != null && primaryOnline.Kind == PieceKind.AirForce && !primaryOnline.IsHero &&
+                    IsWithinFireRing(piece, toX, toY))
+                {
+                    willRelocate = false;
+                }
+                else if (piece.Kind == PieceKind.Warship && primaryOnline != null)
+                {
+                    bool isTargetNavigable = (toX <= 2) || IsDeepRiver(toX, toY);
+                    bool isDiagonalAttack = (piece.X != toX) && (piece.Y != toY);
+                    if (primaryOnline.Kind == PieceKind.Warship)
+                        willRelocate = !(isDiagonalAttack && chosenCaptureMode == CaptureMode.StandStill);
+                    else if (isTargetNavigable && !HasLandOnPath(piece.X, piece.Y, toX, toY))
+                        willRelocate = true;
+                    else
+                        willRelocate = false;
+                }
+                else if (chosenCaptureMode == CaptureMode.StandStill && HasMultipleCaptureModes(piece.Kind))
+                {
+                    willRelocate = false;
+                }
+                else if (IsSea(toX))
+                {
+                    willRelocate = false;
+                }
+            }
+
+            List<string>? carriedIds = null;
+            bool moveStack = MoveStackTogether;
+            if (willRelocate && FindForm() != null && IsCarrier(piece.Kind))
+            {
+                bool hasPassengers = Pieces.Any(p => p.X == piece.X && p.Y == piece.Y && p.IsAlive &&
+                    p != piece && p.Side == piece.Side && CanCarry(piece.Kind, p.Kind));
+                if (hasPassengers)
+                {
+                    if (!TryChooseCarriedPassengers(piece, piece.X, piece.Y, toX, toY, !forcedCaptureMode.HasValue, out var chosenCarried))
+                    {
+                        return;
+                    }
+                    carriedIds = chosenCarried.Select(p => p.PieceId).ToList();
+                    moveStack = carriedIds.Count > 0;
+                }
+            }
+
+            IsMovePending = true;
+            var request = new MoveRequest
+            {
+                PieceId = piece.PieceId,
+                FromX = piece.X,
+                FromY = piece.Y,
+                ToX = toX,
+                ToY = toY,
+                CaptureMode = chosenCaptureMode == CaptureMode.StandStill ? "stand" : "occupy",
+                MoveStackTogether = moveStack,
+                CarriedIds = carriedIds
+            };
+            OnMoveRequested?.Invoke(request);
+            OnOnlineMoveRequested?.Invoke(piece, toX, toY, chosenCaptureMode, moveStack);
+            SelectedPiece = null;
+            ValidMoves.Clear();
+            Invalidate();
+            return;
+        }
 
         bool isMoveValid = true;
 
@@ -2009,6 +2149,341 @@ public partial class BoardControl : UserControl
         }
     }
 
+    public void CancelAnimationAndFlush()
+    {
+        if (!isAnimatingExplosion) return;
+        animationTimer.Stop();
+        currentAnimation = BoardAnimationType.None;
+        isAnimatingExplosion = false;
+        explosionGridPos = null;
+        blinkingFireRingPieces.Clear();
+        animAttacker = null;
+        animCarriedPieces.Clear();
+        animTargetPieces.Clear();
+        animHeroPromotedPieces.Clear();
+        animExecutionShooters.Clear();
+        animTargetKind = null;
+        animImpactProgress = 1.0f;
+
+        var callback = pendingPostExplosionAction;
+        pendingPostExplosionAction = null;
+        Invalidate();
+        callback?.Invoke();
+    }
+
+    public void SyncDeploymentFromServer(List<string>? pendingIds, bool canUndo)
+    {
+        isOnlineCanUndoDeployment = canUndo;
+        deploymentHistory.Clear();
+        deploymentPendingPieces.Clear();
+        if (pendingIds != null && pendingIds.Count > 0)
+        {
+            foreach (var id in pendingIds)
+            {
+                var p = Pieces.FirstOrDefault(x => x.PieceId == id && x.IsAlive);
+                if (p != null) deploymentPendingPieces.Add(p);
+            }
+        }
+        isInDeployment = deploymentPendingPieces.Count > 0 || canUndo;
+        OnDeploymentStateChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// Nạp nguyên trạng bàn cờ từ Server (khi game_started hoặc khi kết nối lại giữa ván).
+    /// Đồng bộ chính xác danh sách quân từ Server để không lệch với game_engine.py.
+    /// </summary>
+    public void LoadBoardFromServer(List<ServerPieceDto>? serverPieces, string currentTurn,
+        List<string>? deploymentPendingIds = null, bool canUndoDeployment = false)
+    {
+        CancelAnimationAndFlush();
+        InitializeStandardPieces();
+        if (serverPieces != null && serverPieces.Count > 0)
+        {
+            var serverIds = serverPieces.Select(s => s.PieceId).ToHashSet();
+            Pieces.RemoveAll(p => !serverIds.Contains(p.PieceId));
+
+            foreach (var dto in serverPieces)
+            {
+                var p = Pieces.FirstOrDefault(x => x.PieceId == dto.PieceId);
+                if (p != null)
+                {
+                    p.X = dto.X;
+                    p.Y = dto.Y;
+                    p.IsAlive = dto.Alive;
+                    p.IsHero = dto.Hero;
+                    p.Score = dto.Score;
+                }
+            }
+        }
+
+        SyncDeploymentFromServer(deploymentPendingIds, canUndoDeployment);
+        InspectedFirePiece = null;
+        SetServerTurn(currentTurn);
+    }
+
+    public void LoadServerBoard(JsonElement snapshot, string turn)
+    {
+        CancelAnimationAndFlush();
+        var loaded = new List<PieceView>();
+        foreach (var entry in snapshot.EnumerateArray())
+        {
+            string kindName = entry.GetProperty("kind").GetString() ?? "";
+            var (kind, name, notation) = kindName switch
+            {
+                "commander" => (PieceKind.Commander, "Tư Lệnh", "★"),
+                "infantry" => (PieceKind.Infantry, "Bộ Binh", "B"),
+                "tank" => (PieceKind.Tank, "Xe Tăng", "T"),
+                "militia" => (PieceKind.Militia, "Dân Quân", "D"),
+                "engineer" => (PieceKind.Engineer, "Công Binh", "C"),
+                "artillery" => (PieceKind.Artillery, "Pháo Binh", "P"),
+                "anti_air" => (PieceKind.AntiAir, "Cao Xạ", "F"),
+                "rocket" => (PieceKind.Rocket, "Tên Lửa", "L"),
+                "air_force" => (PieceKind.AirForce, "Không Quân", "K"),
+                "warship" => (PieceKind.Warship, "Tàu Chiến", "H"),
+                "headquarter" => (PieceKind.Headquarter, "Sở Chỉ Huy", "S"),
+                _ => throw new FormatException($"Loại quân không hợp lệ: {kindName}"),
+            };
+            string side = entry.GetProperty("side").GetString() ?? "red";
+            int x = entry.GetProperty("x").GetInt32();
+            loaded.Add(new PieceView
+            {
+                PieceId = entry.GetProperty("piece_id").GetString() ?? "",
+                Kind = kind,
+                DisplayName = name,
+                Notation = notation,
+                Side = side,
+                X = x,
+                Y = entry.GetProperty("y").GetInt32(),
+                IsAlive = entry.GetProperty("alive").GetBoolean(),
+                IsHero = entry.GetProperty("hero").GetBoolean(),
+                Score = entry.GetProperty("score").GetInt32(),
+                AirportLocation = kind == PieceKind.AirForce ? new Point(x, side == "red" ? 1 : 10) : null,
+            });
+        }
+        Pieces = loaded;
+        SyncDeploymentFromServer(null, false);
+        InspectedFirePiece = null;
+        SetServerTurn(turn);
+    }
+
+    public void PlayServerMoveAnimation(ServerMoveDetailDto move, Action onComplete)
+    {
+        CancelAnimationAndFlush();
+        if (!IsHandleCreated || move.From.Count < 2 || move.To.Count < 2)
+        {
+            onComplete();
+            return;
+        }
+
+        var attacker = Pieces.FirstOrDefault(p => p.PieceId == move.PieceId);
+        if (attacker == null)
+        {
+            onComplete();
+            return;
+        }
+
+        int fromX = move.From[0];
+        int fromY = move.From[1];
+        int toX = move.To[0];
+        int toY = move.To[1];
+        var targets = move.Captured
+            .Select(id => Pieces.FirstOrDefault(p => p.PieceId == id))
+            .Where(p => p != null)
+            .Cast<PieceView>()
+            .ToList();
+        var carried = move.Moved
+            .Where(id => id != move.PieceId)
+            .Select(id => Pieces.FirstOrDefault(p => p.PieceId == id))
+            .Where(p => p != null)
+            .Cast<PieceView>()
+            .ToList();
+        PieceKind? targetKind = targets.FirstOrDefault()?.Kind;
+
+        if (move.FreeAction)
+        {
+            StartAntiAirInterceptAnimation(attacker, fromX, fromY, toX, toY, targets, onComplete);
+            return;
+        }
+
+        if (move.CommanderCrossDuel)
+        {
+            string enemySide = attacker.Side == "red" ? "blue" : "red";
+            var shooterCmd = Pieces.FirstOrDefault(p => p.IsAlive && p.Side == enemySide && p.Kind == PieceKind.Commander);
+            if (shooterCmd != null)
+            {
+                StartCommanderDuelShotAnimation(shooterCmd, attacker, new Point(toX, toY), onComplete);
+                return;
+            }
+        }
+
+        if (attacker.Kind == PieceKind.AirForce)
+        {
+            if (move.AttackerDestroyed && targets.Count == 0)
+            {
+                var defenders = GetEnemyAntiAirDefendersAt(attacker.Side, toX, toY);
+                StartExplosionAnimation(new Point(toX, toY), defenders, onComplete);
+                return;
+            }
+            if (move.AttackerDestroyed && targets.Count > 0)
+            {
+                var defenders = GetEnemyAntiAirDefendersAt(attacker.Side, toX, toY);
+                StartAirForceKamikazeAnimation(attacker, fromX, fromY, toX, toY, defenders, targets, onComplete);
+                return;
+            }
+            if (move.StandShoot && targets.Count > 0)
+            {
+                StartAirForceBombingAnimation(attacker, fromX, fromY, toX, toY, targets, onComplete);
+                return;
+            }
+            if (targets.Count > 0)
+            {
+                StartAirForceOccupyAnimation(attacker, fromX, fromY, toX, toY, carried, targets, onComplete);
+                return;
+            }
+        }
+
+        if (move.StandShoot && targets.Count > 0)
+        {
+            StartRangedShotAnimation(attacker, fromX, fromY, toX, toY, targets, targetKind, onComplete);
+            return;
+        }
+
+        if (targets.Count > 0)
+        {
+            StartUnitOccupyCaptureAnimation(attacker, fromX, fromY, toX, toY, carried, targets, targetKind, onComplete);
+            return;
+        }
+
+        StartUnitMoveAnimation(attacker, fromX, fromY, toX, toY, carried, onComplete);
+    }
+
+    /// <summary>
+    /// Áp dụng kết quả nước đi đã được Server thẩm định qua sự kiện 'move_made'.
+    /// </summary>
+    public (PieceView? ActingPiece, List<PieceView> CapturedPieces) ApplyServerMove(ServerMoveDetailDto move, string? nextTurn)
+    {
+        var actingPiece = Pieces.FirstOrDefault(p => p.PieceId == move.PieceId);
+        var capturedPieces = new List<PieceView>();
+
+        foreach (var capId in move.Captured)
+        {
+            var cap = Pieces.FirstOrDefault(p => p.PieceId == capId);
+            if (cap != null)
+            {
+                cap.IsAlive = false;
+                capturedPieces.Add(cap);
+
+                if (cap.Kind == PieceKind.Commander && actingPiece != null && !actingPiece.IsHero)
+                {
+                    actingPiece.IsHero = true;
+                    actingPiece.Score += 10;
+                }
+            }
+        }
+
+        if (!move.StandShoot && move.To.Count >= 2)
+        {
+            int destX = move.To[0];
+            int destY = move.To[1];
+
+            if (move.Moved.Count > 0)
+            {
+                foreach (var movedId in move.Moved)
+                {
+                    var mp = Pieces.FirstOrDefault(p => p.PieceId == movedId);
+                    if (mp != null)
+                    {
+                        mp.X = destX;
+                        mp.Y = destY;
+                    }
+                }
+            }
+            else if (actingPiece != null)
+            {
+                actingPiece.X = destX;
+                actingPiece.Y = destY;
+            }
+        }
+
+        if (move.AttackerDestroyed && actingPiece != null)
+        {
+            if (!move.StandShoot && move.To.Count >= 2)
+            {
+                actingPiece.X = move.To[0];
+                actingPiece.Y = move.To[1];
+            }
+            actingPiece.IsAlive = false;
+        }
+
+        foreach (var promoId in move.Promoted)
+        {
+            var pp = Pieces.FirstOrDefault(p => p.PieceId == promoId);
+            if (pp != null && pp.IsAlive && !pp.IsHero)
+            {
+                pp.IsHero = true;
+                pp.Score += 10;
+            }
+        }
+
+        if (!string.IsNullOrEmpty(nextTurn))
+        {
+            CurrentTurn = nextTurn;
+        }
+
+        IsMovePending = false;
+        SelectedPiece = null;
+        ValidMoves.Clear();
+        Invalidate();
+        return (actingPiece, capturedPieces);
+    }
+
+    public void ApplyServerMove(JsonElement move, string? nextTurn)
+    {
+        string pieceId = move.GetProperty("piece_id").GetString() ?? "";
+        var attacker = Pieces.FirstOrDefault(p => p.PieceId == pieceId)
+            ?? throw new FormatException($"Không tìm thấy quân {pieceId} trên bàn cờ.");
+        foreach (var id in move.GetProperty("captured").EnumerateArray())
+        {
+            var captured = Pieces.FirstOrDefault(p => p.PieceId == id.GetString());
+            if (captured == null) throw new FormatException("Dữ liệu quân bị bắt không khớp bàn cờ.");
+            if (captured.Kind == PieceKind.Commander && !attacker.IsHero)
+            {
+                attacker.IsHero = true;
+                attacker.Score += 10;
+            }
+            captured.IsAlive = false;
+        }
+        int toX = move.GetProperty("to")[0].GetInt32();
+        int toY = move.GetProperty("to")[1].GetInt32();
+        foreach (var id in move.GetProperty("moved").EnumerateArray())
+        {
+            var moved = Pieces.FirstOrDefault(p => p.PieceId == id.GetString())
+                ?? throw new FormatException("Dữ liệu quân di chuyển không khớp bàn cờ.");
+            moved.X = toX;
+            moved.Y = toY;
+        }
+        if (move.GetProperty("attacker_destroyed").GetBoolean()) attacker.IsAlive = false;
+        SetServerTurn(nextTurn ?? "");
+    }
+
+    public void SetServerTurn(string turn)
+    {
+        CurrentTurn = turn;
+        ClearMoveSelection();
+    }
+
+    public void ClearMoveSelection()
+    {
+        IsMovePending = false;
+        SelectedPiece = null;
+        ValidMoves.Clear();
+        OnPieceSelected?.Invoke(null);
+        OnStackedGroupSelected?.Invoke(new List<PieceView>());
+        Invalidate();
+    }
+
+    public void ClearSelection() => ClearMoveSelection();
+
     private void UpdateBoardMetrics()
     {
         const int minMarginX = 35;
@@ -2923,12 +3398,15 @@ public partial class BoardControl : UserControl
         base.OnMouseClick(e);
         if (isAnimatingExplosion) return;
         if (e.Button != MouseButtons.Left) return;
+        if (IsOnlineMode && (!InputEnabled || IsMovePending || CurrentTurn != PlayerSide)) return;
+
+        string activeSide = IsOnlineMode ? PlayerSide : CurrentTurn;
 
         // Kiểm tra nếu người chơi click trực tiếp vào icon thu nhỏ của quân ở trên quân chở
         for (int i = stackMiniIconHitboxes.Count - 1; i >= 0; i--)
         {
             var hitbox = stackMiniIconHitboxes[i];
-            if (hitbox.Rect.Contains(e.Location) && hitbox.Piece.IsAlive && hitbox.Piece.Side == CurrentTurn)
+            if (hitbox.Rect.Contains(e.Location) && hitbox.Piece.IsAlive && hitbox.Piece.Side == activeSide)
             {
                 if (isInDeployment && !deploymentPendingPieces.Contains(hitbox.Piece))
                 {
@@ -2936,7 +3414,7 @@ public partial class BoardControl : UserControl
                 }
                 // Nếu đang có quân khác được chọn và ô này không phải là ô đích hợp lệ (hoặc đang chọn trong cùng cụm)
                 var groupPieces = GetPiecesAt(hitbox.Piece.X, hitbox.Piece.Y);
-                if (SelectedPiece == null || SelectedPiece.Side == CurrentTurn && !ValidMoves.Any(m => m.X == hitbox.Piece.X && m.Y == hitbox.Piece.Y))
+                if (SelectedPiece == null || SelectedPiece.Side == activeSide && !ValidMoves.Any(m => m.X == hitbox.Piece.X && m.Y == hitbox.Piece.Y))
                 {
                     SelectSpecificPiece(hitbox.Piece);
                     OnStackedGroupSelected?.Invoke(groupPieces);
@@ -2952,7 +3430,7 @@ public partial class BoardControl : UserControl
         int gy = grid.Value.Y;
 
         var piecesAtTile = GetPiecesAt(gx, gy);
-        var friendlyPieces = piecesAtTile.Where(p => p.Side == CurrentTurn).ToList();
+        var friendlyPieces = piecesAtTile.Where(p => p.Side == activeSide).ToList();
         if (isInDeployment)
         {
             friendlyPieces = friendlyPieces.Where(p => deploymentPendingPieces.Contains(p)).ToList();

@@ -51,3 +51,6 @@ venv/
 cotulenh_server/.env
 cotulenh_server/__pycache__/
 cotulenh_server/*.py[cod]
+
+# Local client credentials
+CoTuLenh.Client/ClientAPP/remember.json
