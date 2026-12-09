@@ -32,9 +32,30 @@ public partial class BoardControl : UserControl
     [System.ComponentModel.Browsable(false)]
     public string CurrentTurn { get; set; } = "red";
 
+    private string playerSide = "red";
+    private bool isFlipped = false;
+
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     [System.ComponentModel.Browsable(false)]
-    public string PlayerSide { get; set; } = "red"; // Phe của người chơi trên máy này
+    public string PlayerSide
+    {
+        get => playerSide;
+        set
+        {
+            playerSide = string.IsNullOrWhiteSpace(value) ? "red" : value;
+            bool nextFlipped = string.Equals(playerSide, "blue", StringComparison.OrdinalIgnoreCase);
+            if (isFlipped != nextFlipped)
+            {
+                isFlipped = nextFlipped;
+                hoverGrid = null;
+                Invalidate();
+            }
+        }
+    }
+
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    [System.ComponentModel.Browsable(false)]
+    public bool IsFlipped => isFlipped;
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     [System.ComponentModel.Browsable(false)]
@@ -161,6 +182,34 @@ public partial class BoardControl : UserControl
     private Action? pendingPostExplosionAction = null;
     private readonly List<(Rectangle Rect, PieceView Piece)> stackMiniIconHitboxes = new();
 
+    // Indie-game VFX system (particles, shockwaves, floating combat text, screen shake)
+    private sealed class IndieParticle
+    {
+        public float X, Y, Vx, Vy, Size, Life, MaxLife;
+        public Color Color;
+        public int Shape; // 0 = square spark, 1 = soft smoke circle, 2 = diamond glint
+    }
+
+    private sealed class FloatingCombatText
+    {
+        public float X, Y, Vy, Life, MaxLife;
+        public string Text = "";
+        public Color Color;
+    }
+
+    private sealed class ShockwaveRing
+    {
+        public float X, Y, MaxRadius, Life, MaxLife;
+        public Color Color;
+    }
+
+    private readonly System.Windows.Forms.Timer vfxTimer = new() { Interval = 20 };
+    private readonly List<IndieParticle> indieParticles = new();
+    private readonly List<FloatingCombatText> floatingTexts = new();
+    private readonly List<ShockwaveRing> shockwaves = new();
+    private readonly Random vfxRng = new();
+    private float shakeIntensity = 0f;
+
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     [System.ComponentModel.Browsable(false)]
     public bool IsAnimating => isAnimatingExplosion;
@@ -174,6 +223,55 @@ public partial class BoardControl : UserControl
         InitializeStandardPieces();
 
         animationTimer.Tick += AnimationTimer_Tick;
+        vfxTimer.Tick += VfxTimer_Tick;
+    }
+
+    private void VfxTimer_Tick(object? sender, EventArgs e)
+    {
+        const float dt = 0.020f;
+
+        for (int i = indieParticles.Count - 1; i >= 0; i--)
+        {
+            var p = indieParticles[i];
+            p.X += p.Vx * dt;
+            p.Y += p.Vy * dt;
+            p.Vx *= 0.92f;
+            p.Vy *= 0.92f;
+            p.Life -= dt;
+            if (p.Life <= 0f) indieParticles.RemoveAt(i);
+        }
+
+        for (int i = shockwaves.Count - 1; i >= 0; i--)
+        {
+            var sw = shockwaves[i];
+            sw.Life -= dt;
+            if (sw.Life <= 0f) shockwaves.RemoveAt(i);
+        }
+
+        for (int i = floatingTexts.Count - 1; i >= 0; i--)
+        {
+            var ft = floatingTexts[i];
+            ft.Y += ft.Vy * dt;
+            ft.Vy *= 0.94f;
+            ft.Life -= dt;
+            if (ft.Life <= 0f) floatingTexts.RemoveAt(i);
+        }
+
+        if (shakeIntensity > 0.15f)
+        {
+            shakeIntensity *= 0.84f;
+        }
+        else
+        {
+            shakeIntensity = 0f;
+        }
+
+        if (indieParticles.Count == 0 && shockwaves.Count == 0 && floatingTexts.Count == 0 && shakeIntensity <= 0f)
+        {
+            vfxTimer.Stop();
+        }
+
+        Invalidate();
     }
 
     private void AnimationTimer_Tick(object? sender, EventArgs e)
@@ -1702,8 +1800,189 @@ public partial class BoardControl : UserControl
         animTargetKind = null;
         animImpactProgress = 1.0f;
         pendingPostExplosionAction = onComplete;
-        animationTimer.Start();
+        StartBoardAnimation(isCombat: true);
         Invalidate();
+    }
+
+    private void StartBoardAnimation(bool isCombat)
+    {
+        if (isCombat) SfxService.PlayCapture();
+        else SfxService.PlayMove();
+
+        if (!AppSettings.Instance.AnimationsEnabled)
+        {
+            CancelAnimationAndFlush();
+            return;
+        }
+
+        TriggerIndieVfxForCurrentAnimation();
+        animationTimer.Start();
+    }
+
+    private void TriggerIndieVfxForCurrentAnimation()
+    {
+        if (currentAnimation == BoardAnimationType.UnitMove)
+        {
+            SpawnMoveDust(animFromGrid, 5);
+            SpawnMoveDust(animToGrid, 7);
+            vfxTimer.Start();
+            return;
+        }
+
+        if (currentAnimation == BoardAnimationType.HeroPromotion)
+        {
+            foreach (var p in animHeroPromotedPieces)
+            {
+                SpawnCombatBurst(new Point(p.X, p.Y), "ANH HÙNG!", Color.FromArgb(250, 204, 21), 4.5f, 18);
+            }
+            vfxTimer.Start();
+            return;
+        }
+
+        Point targetCell = explosionGridPos ?? animToGrid;
+        var (popup, accent, shake) = currentAnimation switch
+        {
+            BoardAnimationType.CommanderCheckExecution or BoardAnimationType.CommanderDuelShot =>
+                ("CHIẾU TƯỚNG!", Color.FromArgb(248, 113, 113), 7.5f),
+            BoardAnimationType.AirForceBombing or BoardAnimationType.AirForceKamikaze =>
+                ("OANH TẠC!", Color.FromArgb(251, 146, 60), 6.5f),
+            BoardAnimationType.AntiAirIntercept =>
+                ("ĐÁNH CHẶN!", Color.FromArgb(56, 189, 248), 5.5f),
+            _ => ("TIÊU DIỆT!", Color.FromArgb(250, 204, 21), 5.2f)
+        };
+
+        SpawnCombatBurst(targetCell, popup, accent, shake, 22);
+        vfxTimer.Start();
+    }
+
+    private void SpawnMoveDust(Point gridPos, int count)
+    {
+        var pt = GridToScreen(gridPos.X, gridPos.Y);
+        for (int i = 0; i < count; i++)
+        {
+            float ang = (float)(vfxRng.NextDouble() * Math.PI * 2.0);
+            float spd = 18f + (float)vfxRng.NextDouble() * 34f;
+            indieParticles.Add(new IndieParticle
+            {
+                X = pt.X + (float)(vfxRng.NextDouble() * 12 - 6),
+                Y = pt.Y + (float)(vfxRng.NextDouble() * 12 - 6),
+                Vx = MathF.Cos(ang) * spd,
+                Vy = MathF.Sin(ang) * spd,
+                Size = 5f + (float)vfxRng.NextDouble() * 5f,
+                Life = 0.36f,
+                MaxLife = 0.36f,
+                Color = Color.FromArgb(215, 208, 188),
+                Shape = 1
+            });
+        }
+    }
+
+    private void SpawnCombatBurst(Point gridPos, string? popupText, Color accent, float shake, int count)
+    {
+        var pt = GridToScreen(gridPos.X, gridPos.Y);
+        shakeIntensity = Math.Max(shakeIntensity, shake);
+
+        shockwaves.Add(new ShockwaveRing
+        {
+            X = pt.X,
+            Y = pt.Y,
+            MaxRadius = cellWidth * 1.15f,
+            Life = 0.42f,
+            MaxLife = 0.42f,
+            Color = accent
+        });
+
+        for (int i = 0; i < count; i++)
+        {
+            float ang = (float)(vfxRng.NextDouble() * Math.PI * 2.0);
+            float spd = 45f + (float)vfxRng.NextDouble() * 135f;
+            int shape = i % 3 == 0 ? 1 : (i % 4 == 0 ? 2 : 0);
+            indieParticles.Add(new IndieParticle
+            {
+                X = pt.X,
+                Y = pt.Y,
+                Vx = MathF.Cos(ang) * spd,
+                Vy = MathF.Sin(ang) * spd,
+                Size = shape == 1 ? 8f + (float)vfxRng.NextDouble() * 7f : 4f + (float)vfxRng.NextDouble() * 4.5f,
+                Life = 0.45f + (float)vfxRng.NextDouble() * 0.25f,
+                MaxLife = 0.70f,
+                Color = shape == 1 ? Color.FromArgb(95, 95, 100) : (i % 2 == 0 ? accent : Color.White),
+                Shape = shape
+            });
+        }
+
+        if (!string.IsNullOrEmpty(popupText))
+        {
+            floatingTexts.Add(new FloatingCombatText
+            {
+                X = pt.X,
+                Y = pt.Y - 14f,
+                Vy = -46f,
+                Life = 0.92f,
+                MaxLife = 0.92f,
+                Text = popupText,
+                Color = accent
+            });
+        }
+    }
+
+    private void DrawIndieVfx(Graphics g)
+    {
+        foreach (var sw in shockwaves)
+        {
+            float p = 1f - Math.Clamp(sw.Life / sw.MaxLife, 0f, 1f);
+            float r = 6f + sw.MaxRadius * p;
+            int alpha = Math.Clamp((int)((1f - p) * 210), 0, 255);
+            using var pen = new Pen(Color.FromArgb(alpha, sw.Color), Math.Max(1.2f, 4f * (1f - p)));
+            g.DrawEllipse(pen, sw.X - r, sw.Y - r, r * 2f, r * 2f);
+        }
+
+        foreach (var pt in indieParticles)
+        {
+            float t = Math.Clamp(pt.Life / pt.MaxLife, 0f, 1f);
+            int alpha = Math.Clamp((int)(t * 240), 0, 255);
+            float sz = pt.Size * (pt.Shape == 1 ? (1.4f - t * 0.4f) : (0.5f + t * 0.5f));
+            using var brush = new SolidBrush(Color.FromArgb(alpha, pt.Color));
+
+            if (pt.Shape == 1)
+            {
+                g.FillEllipse(brush, pt.X - sz * 0.5f, pt.Y - sz * 0.5f, sz, sz);
+            }
+            else if (pt.Shape == 2)
+            {
+                var diamond = new[]
+                {
+                    new PointF(pt.X, pt.Y - sz * 0.7f),
+                    new PointF(pt.X + sz * 0.7f, pt.Y),
+                    new PointF(pt.X, pt.Y + sz * 0.7f),
+                    new PointF(pt.X - sz * 0.7f, pt.Y)
+                };
+                g.FillPolygon(brush, diamond);
+            }
+            else
+            {
+                g.FillRectangle(brush, pt.X - sz * 0.5f, pt.Y - sz * 0.5f, sz, sz);
+            }
+        }
+
+        if (floatingTexts.Count > 0)
+        {
+            using var font = new Font("Segoe UI", 11F, FontStyle.Bold);
+            var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+            foreach (var ft in floatingTexts)
+            {
+                float t = Math.Clamp(ft.Life / ft.MaxLife, 0f, 1f);
+                int alpha = Math.Clamp((int)(Math.Min(1f, t * 1.8f) * 255), 0, 255);
+                using var outlineBrush = new SolidBrush(Color.FromArgb(alpha, 12, 14, 18));
+                using var fillBrush = new SolidBrush(Color.FromArgb(alpha, ft.Color));
+
+                g.DrawString(ft.Text, font, outlineBrush, ft.X - 1.5f, ft.Y, sf);
+                g.DrawString(ft.Text, font, outlineBrush, ft.X + 1.5f, ft.Y, sf);
+                g.DrawString(ft.Text, font, outlineBrush, ft.X, ft.Y - 1.5f, sf);
+                g.DrawString(ft.Text, font, outlineBrush, ft.X, ft.Y + 1.5f, sf);
+                g.DrawString(ft.Text, font, fillBrush, ft.X, ft.Y, sf);
+            }
+        }
     }
 
     private void StartAirForceBombingAnimation(PieceView attacker, int fromX, int fromY, int toX, int toY, List<PieceView> targets, Action onComplete)
@@ -1724,7 +2003,7 @@ public partial class BoardControl : UserControl
         animTargetKind = targets.FirstOrDefault()?.Kind;
         animImpactProgress = 0.42f;
         pendingPostExplosionAction = onComplete;
-        animationTimer.Start();
+        StartBoardAnimation(isCombat: true);
         Invalidate();
     }
 
@@ -1746,7 +2025,7 @@ public partial class BoardControl : UserControl
         animTargetKind = targets.FirstOrDefault()?.Kind;
         animImpactProgress = 0.50f;
         pendingPostExplosionAction = onComplete;
-        animationTimer.Start();
+        StartBoardAnimation(isCombat: true);
         Invalidate();
     }
 
@@ -1768,7 +2047,7 @@ public partial class BoardControl : UserControl
         animTargetKind = targets.FirstOrDefault()?.Kind;
         animImpactProgress = 0.28f;
         pendingPostExplosionAction = onComplete;
-        animationTimer.Start();
+        StartBoardAnimation(isCombat: true);
         Invalidate();
     }
 
@@ -1876,7 +2155,7 @@ public partial class BoardControl : UserControl
         animTargetKind = null;
         animImpactProgress = 1.0f;
         pendingPostExplosionAction = onComplete;
-        animationTimer.Start();
+        StartBoardAnimation(isCombat: true);
         Invalidate();
     }
 
@@ -1898,7 +2177,7 @@ public partial class BoardControl : UserControl
         animTargetKind = targetKind;
         animImpactProgress = 0.40f;
         pendingPostExplosionAction = onComplete;
-        animationTimer.Start();
+        StartBoardAnimation(isCombat: true);
         Invalidate();
     }
 
@@ -2524,6 +2803,14 @@ public partial class BoardControl : UserControl
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
 
+        var boardSavedState = g.Save();
+        if (shakeIntensity > 0.2f)
+        {
+            float sx = (float)(vfxRng.NextDouble() * 2 - 1) * shakeIntensity;
+            float sy = (float)(vfxRng.NextDouble() * 2 - 1) * shakeIntensity;
+            g.TranslateTransform(sx, sy);
+        }
+
         int gridW = (COLS - 1) * cellWidth;
         int gridH = (ROWS - 1) * cellHeight;
         var destRect = new Rectangle(marginX, marginY, gridW, gridH);
@@ -2532,15 +2819,23 @@ public partial class BoardControl : UserControl
         if (terrainImage != null)
         {
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            if (terrainImage.Width == 1024 && terrainImage.Height >= 1050)
-            {
+            var srcRect = (terrainImage.Width == 1024 && terrainImage.Height >= 1050)
                 // Cắt đúng vùng lưới 11x12 từ bản đồ đã chuẩn hóa (x: 44->1004, y: 10->1034)
-                var srcRect = new Rectangle(44, 10, 960, 1024);
-                g.DrawImage(terrainImage, destRect, srcRect, GraphicsUnit.Pixel);
+                ? new Rectangle(44, 10, 960, 1024)
+                : new Rectangle(44, 10, Math.Min(960, terrainImage.Width - 44), Math.Max(1, terrainImage.Height - 35));
+
+            if (isFlipped)
+            {
+                Point[] rotatedDest =
+                {
+                    new Point(destRect.Right, destRect.Bottom),
+                    new Point(destRect.Left, destRect.Bottom),
+                    new Point(destRect.Right, destRect.Top)
+                };
+                g.DrawImage(terrainImage, rotatedDest, srcRect, GraphicsUnit.Pixel);
             }
             else
             {
-                var srcRect = new Rectangle(44, 10, 960, terrainImage.Height - 35);
                 g.DrawImage(terrainImage, destRect, srcRect, GraphicsUnit.Pixel);
             }
 
@@ -2584,20 +2879,20 @@ public partial class BoardControl : UserControl
         {
             var sfCenter = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
 
-            // Trục X (0 -> 10) ở phía dưới
-            for (int col = 0; col < COLS; col++)
+            // Trục X (0 -> 10, hoặc 10 -> 0 khi xoay 180°) ở phía dưới
+            for (int gx = 0; gx < COLS; gx++)
             {
-                int x = marginX + col * cellWidth;
+                int x = GridToScreen(gx, 0).X;
                 int y = marginY + gridH + 16;
-                g.DrawString(col.ToString(), axisFont, axisBrush, x, y, sfCenter);
+                g.DrawString(gx.ToString(), axisFont, axisBrush, x, y, sfCenter);
             }
 
-            // Trục Y (0 -> 11) ở phía bên trái (Y=0 ở dưới cùng, Y=11 ở trên cùng)
-            for (int row = 0; row < ROWS; row++)
+            // Trục Y (0 -> 11) ở phía bên trái
+            for (int gy = 0; gy < ROWS; gy++)
             {
-                int y = marginY + (ROWS - 1 - row) * cellHeight;
+                int y = GridToScreen(0, gy).Y;
                 int x = marginX - 18;
-                g.DrawString(row.ToString(), axisFont, axisBrush, x, y, sfCenter);
+                g.DrawString(gy.ToString(), axisFont, axisBrush, x, y, sfCenter);
             }
         }
 
@@ -2835,6 +3130,11 @@ public partial class BoardControl : UserControl
             }
         }
 
+        // 10.6. Hiệu ứng Indie VFX (hạt lửa, sóng xung kích, chữ nổi chiến đấu)
+        DrawIndieVfx(g);
+
+        g.Restore(boardSavedState);
+
         // 11. Vẽ TÊN QUÂN CỜ KHI RÊ CHUỘT (HOVER TOOLTIP BADGE)
         if (hoverGrid.HasValue)
         {
@@ -2844,20 +3144,26 @@ public partial class BoardControl : UserControl
 
     private void DrawDefaultTerrain(Graphics g)
     {
+        int gridW = (COLS - 1) * cellWidth;
+        int gridH = (ROWS - 1) * cellHeight;
+        int coastX = GridToScreen(2, 0).X;
+
         // 1. Vùng biển (Hải phận)
-        int seaRightX = marginX + 2 * cellWidth;
-        using (var seaBrush = new LinearGradientBrush(
-            new Rectangle(marginX - 15, marginY, seaRightX - marginX + 15, (ROWS - 1) * cellHeight),
-            Color.FromArgb(174, 214, 241), Color.FromArgb(133, 193, 233), LinearGradientMode.Horizontal))
+        Rectangle seaRect = isFlipped
+            ? new Rectangle(coastX, marginY - 10, (marginX + gridW - coastX) + 15, gridH + 20)
+            : new Rectangle(marginX - 15, marginY - 10, (coastX - marginX) + 15, gridH + 20);
+        Color seaLeft = isFlipped ? Color.FromArgb(133, 193, 233) : Color.FromArgb(174, 214, 241);
+        Color seaRight = isFlipped ? Color.FromArgb(174, 214, 241) : Color.FromArgb(133, 193, 233);
+        using (var seaBrush = new LinearGradientBrush(seaRect, seaLeft, seaRight, LinearGradientMode.Horizontal))
         {
-            g.FillRectangle(seaBrush, marginX - 15, marginY - 10, seaRightX - marginX + 15, (ROWS - 1) * cellHeight + 20);
+            g.FillRectangle(seaBrush, seaRect);
         }
 
         // 2. Sông Triều Dương
-        int riverTopY = marginY + (ROWS - 1 - 6) * cellHeight;
+        int riverTopY = Math.Min(GridToScreen(0, 5).Y, GridToScreen(0, 6).Y);
         int riverHeight = cellHeight;
-        int riverLeftX = seaRightX;
-        int riverWidth = (COLS - 1 - 2) * cellWidth;
+        int riverLeftX = isFlipped ? marginX : coastX;
+        int riverWidth = isFlipped ? (coastX - marginX) : ((marginX + gridW) - coastX);
 
         using (var riverBrush = new SolidBrush(Color.FromArgb(169, 223, 214)))
         {
@@ -2868,9 +3174,9 @@ public partial class BoardControl : UserControl
         DrawShallowFord(g, 7, riverTopY, riverHeight);
     }
 
-    private void DrawShallowFord(Graphics g, int col, int riverTopY, int riverHeight)
+    private void DrawShallowFord(Graphics g, int gx, int riverTopY, int riverHeight)
     {
-        int x = marginX + col * cellWidth;
+        int x = GridToScreen(gx, 5).X;
         using var fordBrush = new SolidBrush(Color.FromArgb(218, 190, 140));
         g.FillRectangle(fordBrush, x - cellWidth / 2, riverTopY, cellWidth, riverHeight);
 
@@ -3222,8 +3528,10 @@ public partial class BoardControl : UserControl
 
     public Point GridToScreen(int gx, int gy)
     {
-        int sx = marginX + gx * cellWidth;
-        int sy = marginY + (ROWS - 1 - gy) * cellHeight; // gy=0 ở đáy màn hình
+        int col = isFlipped ? (COLS - 1 - gx) : gx;
+        int rowFromTop = isFlipped ? gy : (ROWS - 1 - gy);
+        int sx = marginX + col * cellWidth;
+        int sy = marginY + rowFromTop * cellHeight;
         return new Point(sx, sy);
     }
 
@@ -3283,8 +3591,9 @@ public partial class BoardControl : UserControl
         int tipH = (int)textSize.Height + padY * 2;
 
         int tipX = pt.X - tipW / 2;
-        // Nếu ở các hàng sát mép trên (Y >= 10) thì vẽ tooltip bên dưới quân, ngược lại vẽ bên trên
-        int tipY = (gridPos.Y >= 10) ? pt.Y + (int)(cellHeight * 0.52) : pt.Y - (int)(cellHeight * 0.52) - tipH;
+        // Nếu tooltip vượt mép trên màn hình thì vẽ bên dưới quân, ngược lại vẽ bên trên
+        int aboveY = pt.Y - (int)(cellHeight * 0.52) - tipH;
+        int tipY = (aboveY < marginY - 10) ? pt.Y + (int)(cellHeight * 0.52) : aboveY;
 
         // Giữ tooltip không bị tràn ra ngoài biên bàn cờ
         tipX = Math.Max(marginX - 10, Math.Min(Width - marginX - tipW + 10, tipX));

@@ -9,7 +9,14 @@ public class BaseForm : Form
     {
         this.Font = new Font("Segoe UI", 10F, FontStyle.Regular, GraphicsUnit.Point);
         this.StartPosition = FormStartPosition.CenterScreen;
-        this.BackColor = Color.FromArgb(244, 246, 249);
+        this.BackColor = BattlefieldTheme.BgDark;
+        this.ForeColor = BattlefieldTheme.TextPrimary;
+    }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        BattlefieldTheme.Apply(this);
     }
 
     protected void ShowLoading(bool isLoading)

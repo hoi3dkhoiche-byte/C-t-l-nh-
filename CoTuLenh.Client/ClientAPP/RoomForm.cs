@@ -30,13 +30,13 @@ public partial class RoomForm : BaseForm
         {
             lblHostName.Text = SessionService.Instance.CurrentUser?.Username ?? "Tôi";
             lblHostStatus.Text = "Trạng thái: ĐÃ SẴN SÀNG";
-            lblHostStatus.ForeColor = Color.FromArgb(39, 174, 96);
+            lblHostStatus.ForeColor = BattlefieldTheme.TextSuccess;
 
             lblGuestName.Text = "Thiếu Tá Quân Khu (Bot)";
             lblGuestName.Font = new Font("Segoe UI", 12F, FontStyle.Bold);
-            lblGuestName.ForeColor = Color.FromArgb(44, 62, 80);
+            lblGuestName.ForeColor = BattlefieldTheme.TextPrimary;
             lblGuestStatus.Text = "Trạng thái: ĐÃ SẴN SÀNG";
-            lblGuestStatus.ForeColor = Color.FromArgb(39, 174, 96);
+            lblGuestStatus.ForeColor = BattlefieldTheme.TextSuccess;
             btnAction.Text = "Bắt đầu trận đấu";
             return;
         }
@@ -46,7 +46,7 @@ public partial class RoomForm : BaseForm
         lblGuestName.Text = "Đang chờ đối thủ vào phòng...";
         ResetReadyStatesUi();
 
-        btnAction.Text = "✋ SẴN SÀNG";
+        btnAction.Text = "SẴN SÀNG";
         btnAction.Enabled = false;
 
         SubscribeRealtimeEvents();
@@ -128,10 +128,10 @@ public partial class RoomForm : BaseForm
         _hasSentReady = false;
 
         lblHostStatus.Text = "Trạng thái: Chưa sẵn sàng";
-        lblHostStatus.ForeColor = Color.OrangeRed;
+        lblHostStatus.ForeColor = BattlefieldTheme.AccentBrass;
 
         lblGuestStatus.Text = _blueUserId.HasValue ? "Trạng thái: Chưa sẵn sàng" : "Trạng thái: Đang chờ người vào...";
-        lblGuestStatus.ForeColor = Color.OrangeRed;
+        lblGuestStatus.ForeColor = BattlefieldTheme.AccentBrass;
 
         UpdateReadyButtonState();
     }
@@ -142,20 +142,20 @@ public partial class RoomForm : BaseForm
         if (!bothPresent)
         {
             btnAction.Enabled = false;
-            btnAction.Text = "⏳ Đợi đủ 2 kỳ thủ...";
-            btnAction.BackColor = Color.Gray;
+            btnAction.Text = "Đợi đủ 2 kỳ thủ...";
+            btnAction.BackColor = BattlefieldTheme.AccentSteelBtn;
         }
         else if (_hasSentReady)
         {
             btnAction.Enabled = false;
-            btnAction.Text = "✓ ĐÃ SẴN SÀNG (Đợi đối thủ)";
-            btnAction.BackColor = Color.FromArgb(41, 128, 185);
+            btnAction.Text = "ĐÃ SẴN SÀNG (Đợi đối thủ)";
+            btnAction.BackColor = BattlefieldTheme.AccentBrassBtn;
         }
         else
         {
             btnAction.Enabled = true;
-            btnAction.Text = "✋ BẤM SẴN SÀNG";
-            btnAction.BackColor = Color.FromArgb(39, 174, 96);
+            btnAction.Text = "BẤM SẴN SÀNG";
+            btnAction.BackColor = BattlefieldTheme.AccentOlive;
         }
     }
 
@@ -178,14 +178,14 @@ public partial class RoomForm : BaseForm
             {
                 lblGuestName.Text = $"{blueName}{myTagBlue}";
                 lblGuestName.Font = new Font("Segoe UI", 13F, FontStyle.Bold);
-                lblGuestName.ForeColor = Color.FromArgb(44, 62, 80);
+                lblGuestName.ForeColor = BattlefieldTheme.TextPrimary;
                 _room.GuestUsername = blueName;
             }
             else
             {
                 lblGuestName.Text = "Đang chờ đối thủ...";
                 lblGuestName.Font = new Font("Segoe UI", 13F, FontStyle.Italic);
-                lblGuestName.ForeColor = Color.Gray;
+                lblGuestName.ForeColor = BattlefieldTheme.TextSecondary;
                 _room.GuestUsername = null;
             }
 
@@ -244,13 +244,13 @@ public partial class RoomForm : BaseForm
             {
                 if (_redUserId == readyId)
                 {
-                    lblHostStatus.Text = "Trạng thái: ĐÃ SẴN SÀNG ✅";
-                    lblHostStatus.ForeColor = Color.FromArgb(39, 174, 96);
+                    lblHostStatus.Text = "Trạng thái: ĐÃ SẴN SÀNG";
+                    lblHostStatus.ForeColor = BattlefieldTheme.TextSuccess;
                 }
                 else if (_blueUserId == readyId)
                 {
-                    lblGuestStatus.Text = "Trạng thái: ĐÃ SẴN SÀNG ✅";
-                    lblGuestStatus.ForeColor = Color.FromArgb(39, 174, 96);
+                    lblGuestStatus.Text = "Trạng thái: ĐÃ SẴN SÀNG";
+                    lblGuestStatus.ForeColor = BattlefieldTheme.TextSuccess;
                 }
                 if (myId.HasValue && readyId == myId.Value)
                 {
@@ -284,7 +284,7 @@ public partial class RoomForm : BaseForm
             ResetReadyStatesUi();
 
             string joinedName = ev.Username ?? GameApiService.Instance.ResolveCachedUsername(ev.UserId);
-            AddChatLine($"[Hệ thống] ⚔️ {joinedName} đã vào phòng! Cả hai hãy bấm SẴN SÀNG.");
+            AddChatLine($"[Hệ thống] {joinedName} đã vào phòng! Cả hai hãy bấm SẴN SÀNG.");
         });
     }
 
@@ -306,7 +306,7 @@ public partial class RoomForm : BaseForm
                 _room.GuestUsername = null;
                 lblGuestName.Text = "Đang chờ đối thủ...";
                 lblGuestName.Font = new Font("Segoe UI", 13F, FontStyle.Italic);
-                lblGuestName.ForeColor = Color.Gray;
+                lblGuestName.ForeColor = BattlefieldTheme.TextSecondary;
 
                 ResetReadyStatesUi();
                 AddChatLine($"[Hệ thống] {leftName} đã rời phòng.");
@@ -320,7 +320,7 @@ public partial class RoomForm : BaseForm
         {
             lblGuestName.Text = "Đang chờ Chủ phòng duyệt...";
             btnAction.Enabled = false;
-            btnAction.Text = $"⏳ Chờ duyệt ({ev.TimeoutSeconds}s)...";
+            btnAction.Text = $"Chờ duyệt ({ev.TimeoutSeconds}s)...";
             AddChatLine($"[Hệ thống] Điểm uy tín của bạn dưới mức chuẩn, đang chờ Chủ phòng phê duyệt ({ev.TimeoutSeconds}s)...");
         });
     }
@@ -329,7 +329,7 @@ public partial class RoomForm : BaseForm
     {
         RunOnUi(async () =>
         {
-            AddChatLine($"[Hệ thống] ⚠️ {ev.Username} (Uy tín: {ev.Reputation}/10) xin vào phòng.");
+            AddChatLine($"[Hệ thống] {ev.Username} (Uy tín: {ev.Reputation}/10) xin vào phòng.");
 
             bool accept = Confirm(
                 $"Kỳ thủ '{ev.Username}' có điểm uy tín thấp ({ev.Reputation}/10) muốn vào phòng.\n" +
@@ -363,17 +363,17 @@ public partial class RoomForm : BaseForm
 
             if (_redUserId == ev.UserId)
             {
-                lblHostStatus.Text = "Trạng thái: ĐÃ SẴN SÀNG ✅";
-                lblHostStatus.ForeColor = Color.FromArgb(39, 174, 96);
+                lblHostStatus.Text = "Trạng thái: ĐÃ SẴN SÀNG";
+                lblHostStatus.ForeColor = BattlefieldTheme.TextSuccess;
             }
             else if (_blueUserId == ev.UserId)
             {
-                lblGuestStatus.Text = "Trạng thái: ĐÃ SẴN SÀNG ✅";
-                lblGuestStatus.ForeColor = Color.FromArgb(39, 174, 96);
+                lblGuestStatus.Text = "Trạng thái: ĐÃ SẴN SÀNG";
+                lblGuestStatus.ForeColor = BattlefieldTheme.TextSuccess;
             }
 
             string who = GameApiService.Instance.ResolveCachedUsername(ev.UserId);
-            AddChatLine($"[Hệ thống] ✅ {who} đã sẵn sàng!");
+            AddChatLine($"[Hệ thống] {who} đã sẵn sàng!");
             UpdateReadyButtonState();
         });
     }

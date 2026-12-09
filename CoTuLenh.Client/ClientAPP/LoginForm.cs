@@ -5,10 +5,24 @@ namespace ClientAPP;
 public partial class LoginForm : BaseForm
 {
     private readonly string rememberFilePath = "remember.json";
+    private Image? _bgImage;
 
     public LoginForm()
     {
         InitializeComponent();
+        DoubleBuffered = true;
+        _bgImage = BattlefieldTheme.LoadBackgroundImage("auth_bg.jpg");
+        pnlCard.BackColor = Color.FromArgb(215, 22, 26, 30);
+        this.FormClosed += (_, _) =>
+        {
+            _bgImage?.Dispose();
+            _bgImage = null;
+        };
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        BattlefieldTheme.DrawCoverBackground(e.Graphics, ClientRectangle, _bgImage, 135);
     }
 
     // 1. Tự động đọc địa chỉ Server LAN và tài khoản đã ghi nhớ khi form vừa mở lên

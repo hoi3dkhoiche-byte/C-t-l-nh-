@@ -65,28 +65,9 @@ public partial class GamePlayForm : BaseForm
 
     private void GamePlayForm_Load(object? sender, EventArgs e)
     {
-        var meName = SessionService.Instance.CurrentUser?.Username ?? "Tôi";
-        string redName = !string.IsNullOrWhiteSpace(_room.HostUsername) ? _room.HostUsername : "Phe Đỏ";
-        string blueName = !string.IsNullOrWhiteSpace(_room.GuestUsername) ? _room.GuestUsername : "Phe Xanh";
-
         if (_isOnline)
         {
             this.Text = $"Cờ Tư Lệnh Online - Phòng {_room.RoomCode} ({(_myColor == "red" ? "PHE ĐỎ" : "PHE XANH")})";
-
-            if (_myColor == "red")
-            {
-                lblPlayerName.Text = $"🔴 {meName} (Bạn - Đỏ)";
-                lblPlayerName.ForeColor = Color.FromArgb(192, 57, 43);
-                lblOpponentName.Text = $"🔵 {blueName} (Đối thủ - Xanh)";
-                lblOpponentName.ForeColor = Color.FromArgb(41, 128, 185);
-            }
-            else
-            {
-                lblPlayerName.Text = $"🔵 {meName} (Bạn - Xanh)";
-                lblPlayerName.ForeColor = Color.FromArgb(41, 128, 185);
-                lblOpponentName.Text = $"🔴 {redName} (Đối thủ - Đỏ)";
-                lblOpponentName.ForeColor = Color.FromArgb(192, 57, 43);
-            }
 
             // Nạp bàn cờ chuẩn từ Server và đăng ký nhận sự kiện Realtime (gồm cả Chat trong trận)
             board.LoadBoardFromServer(_initialServerBoard, _initialTurn);
@@ -94,26 +75,23 @@ public partial class GamePlayForm : BaseForm
             SubscribeOnlineEvents();
 
             btnDraw.Enabled = false;
-            btnDraw.BackColor = Color.LightGray;
+            btnDraw.BackColor = BattlefieldTheme.AccentSteelBtn;
 
-            AddChatLine($"[Hệ thống] ⚔️ Trận đấu LAN/Online phòng {_room.RoomCode} bắt đầu!");
-            AddChatLine($"[Hệ thống] Bạn cầm quân {(_myColor == "red" ? "🔴 PHE ĐỎ (Nửa dưới Y=0..4)" : "🔵 PHE XANH (Nửa trên Y=7..11)")}.");
+            AddChatLine($"[Hệ thống] Trận đấu LAN/Online phòng {_room.RoomCode} bắt đầu!");
+            AddChatLine($"[Hệ thống] Bạn cầm quân {(_myColor == "red" ? "PHE ĐỎ (Nửa dưới Y=0..4)" : "PHE XANH (Y=7..11 - Bàn cờ đã xoay về phía bạn)")}.");
             AddChatLine($"[Hệ thống] Thời gian mỗi lượt: {_turnDurationSeconds} giây.");
         }
         else
         {
-            lblPlayerName.Text = $"{meName} (Đỏ)";
-            lblOpponentName.Text = $"{blueName} (Xanh)";
-
             // Đồng hồ tổng trận đấu 30 phút (Chế độ Tấn công tổng lực)
             lblMatchTimer = new Label
             {
-                Text = "⏳ TỔNG LỰC: 30:00",
+                Text = "TỔNG LỰC: 30:00",
                 Location = new Point(10, 602),
                 Size = new Size(240, 28),
                 TextAlign = ContentAlignment.MiddleCenter,
-                BackColor = Color.FromArgb(44, 62, 80),
-                ForeColor = Color.FromArgb(241, 196, 15),
+                BackColor = BattlefieldTheme.BgPanel,
+                ForeColor = BattlefieldTheme.AccentBrass,
                 Font = new Font("Segoe UI", 10F, FontStyle.Bold)
             };
             pnlRight.Controls.Add(lblMatchTimer);
@@ -121,19 +99,21 @@ public partial class GamePlayForm : BaseForm
             // Nút chuyển đổi chế độ Bot / Tự cầm 2 bên khi tập luyện Offline
             btnToggleBot = new Button
             {
-                Text = isBotEnabled ? "🤖 Bot: ĐANG BẬT" : "👤 Chế độ: TỰ CẦM 2 BÊN",
+                Text = isBotEnabled ? "Bot: ĐANG BẬT" : "Chế độ: TỰ CẦM 2 BÊN",
                 Location = new Point(10, 635),
                 Size = new Size(240, 36),
-                BackColor = isBotEnabled ? Color.FromArgb(39, 174, 96) : Color.FromArgb(41, 128, 185),
+                BackColor = isBotEnabled ? BattlefieldTheme.AccentOlive : BattlefieldTheme.AccentSteelBtn,
                 ForeColor = Color.White,
                 FlatStyle = FlatStyle.Flat,
                 Font = new Font("Segoe UI", 9.5F, FontStyle.Bold)
             };
+            TacticalIcons.ApplyButtonIcon(btnToggleBot, isBotEnabled ? TacticalIcons.Bot : TacticalIcons.User);
             btnToggleBot.Click += (s, ev) =>
             {
                 isBotEnabled = !isBotEnabled;
-                btnToggleBot.Text = isBotEnabled ? "🤖 Bot: ĐANG BẬT" : "👤 Chế độ: TỰ CẦM 2 BÊN";
-                btnToggleBot.BackColor = isBotEnabled ? Color.FromArgb(39, 174, 96) : Color.FromArgb(41, 128, 185);
+                btnToggleBot.Text = isBotEnabled ? "Bot: ĐANG BẬT" : "Chế độ: TỰ CẦM 2 BÊN";
+                btnToggleBot.BackColor = isBotEnabled ? BattlefieldTheme.AccentOlive : BattlefieldTheme.AccentSteelBtn;
+                btnToggleBot.Image = isBotEnabled ? TacticalIcons.Bot : TacticalIcons.User;
                 AddChatLine(isBotEnabled ? "[Hệ thống] Đã BẬT Bot tự đánh cho phe Xanh." : "[Hệ thống] Đã TẮT Bot (Bạn tự điều khiển cả 2 bên).");
                 if (isBotEnabled && board.CurrentTurn == "blue" && !board.IsInDeployment)
                 {
@@ -191,6 +171,7 @@ public partial class GamePlayForm : BaseForm
             AddChatLine("[Dàn trận] Đã hoàn tác bước dàn trận.");
         };
 
+        UpdatePlayerPanels();
         UpdateTurnDisplay();
         UpdateScores();
         UpdateTimerLabels();
@@ -287,7 +268,7 @@ public partial class GamePlayForm : BaseForm
             _waitingForResync = true;
             board.InputEnabled = false;
             board.ClearMoveSelection();
-            AddChatLine("[Hệ thống] ⚠️ Mất kết nối máy chủ. Đang tự động kết nối lại...");
+            AddChatLine("[Hệ thống] Mất kết nối máy chủ. Đang tự động kết nối lại...");
         });
     }
 
@@ -386,7 +367,7 @@ public partial class GamePlayForm : BaseForm
                 {
                     var heroNames = m.Promoted
                         .Select(id => board.Pieces.FirstOrDefault(p => p.PieceId == id)?.DisplayName ?? id);
-                    AddChatLine($"[Anh hùng] ★ Phong Anh hùng cho: {string.Join(", ", heroNames)}");
+                    AddChatLine($"[Anh hùng] Phong Anh hùng cho: {string.Join(", ", heroNames)}");
                 }
 
                 UpdateTimerLabels();
@@ -477,7 +458,7 @@ public partial class GamePlayForm : BaseForm
 
     private void HandleOpponentDisconnected(OpponentDisconnectedEvent ev)
     {
-        RunOnUi(() => AddChatLine($"[Hệ thống] ⚠️ Đối thủ bị mất kết nối mạng! Máy chủ đang giữ chỗ chờ {ev.TimeoutSeconds}s..."));
+        RunOnUi(() => AddChatLine($"[Hệ thống] Đối thủ bị mất kết nối mạng! Máy chủ đang giữ chỗ chờ {ev.TimeoutSeconds}s..."));
     }
 
     private void HandlePlayerReconnected(UserIdEvent ev)
@@ -485,7 +466,7 @@ public partial class GamePlayForm : BaseForm
         RunOnUi(() =>
         {
             board.InputEnabled = RealtimeService.Instance.IsConnected && !_waitingForResync;
-            AddChatLine("[Hệ thống] ✅ Đối thủ đã kết nối lại thành công! Trận đấu tiếp tục.");
+            AddChatLine("[Hệ thống] Đối thủ đã kết nối lại thành công! Trận đấu tiếp tục.");
         });
     }
 
@@ -594,14 +575,47 @@ public partial class GamePlayForm : BaseForm
         new LobbyForm().Show();
     }
 
+    private void UpdatePlayerPanels()
+    {
+        var meName = SessionService.Instance.CurrentUser?.Username ?? "Tôi";
+        string redName = !string.IsNullOrWhiteSpace(_room.HostUsername) ? _room.HostUsername : "Phe Đỏ";
+        string blueName = !string.IsNullOrWhiteSpace(_room.GuestUsername) ? _room.GuestUsername : "Phe Xanh";
+
+        Color redColor = BattlefieldTheme.TextRedTeam;
+        Color blueColor = BattlefieldTheme.TextBlueTeam;
+
+        string redLabel = _isOnline
+            ? (_myColor == "red" ? $"{meName} (Bạn - Đỏ)" : $"{redName} (Đối thủ - Đỏ)")
+            : $"{meName} (Đỏ)";
+        string blueLabel = _isOnline
+            ? (_myColor == "blue" ? $"{meName} (Bạn - Xanh)" : $"{blueName} (Đối thủ - Xanh)")
+            : $"{blueName} (Xanh)";
+
+        string bottomSide = board.IsFlipped ? "blue" : "red";
+        if (bottomSide == "blue")
+        {
+            lblPlayerName.Text = blueLabel;
+            lblPlayerName.ForeColor = blueColor;
+            lblOpponentName.Text = redLabel;
+            lblOpponentName.ForeColor = redColor;
+        }
+        else
+        {
+            lblPlayerName.Text = redLabel;
+            lblPlayerName.ForeColor = redColor;
+            lblOpponentName.Text = blueLabel;
+            lblOpponentName.ForeColor = blueColor;
+        }
+    }
+
     private void UpdateTimerLabels()
     {
         int cur = Math.Max(0, currentTurnSeconds);
-        string activeStr = $"⏱ {cur / 60:D2}:{cur % 60:D2}";
-        string idleStr = $"⏱ {_turnDurationSeconds / 60:D2}:{_turnDurationSeconds % 60:D2}";
+        string activeStr = $"{cur / 60:D2}:{cur % 60:D2}";
+        string idleStr = $"{_turnDurationSeconds / 60:D2}:{_turnDurationSeconds % 60:D2}";
 
-        bool isMyTurn = board.CurrentTurn == (_isOnline ? _myColor : "red");
-        if (isMyTurn)
+        string bottomSide = board.IsFlipped ? "blue" : "red";
+        if (board.CurrentTurn == bottomSide)
         {
             lblPlayerTimer.Text = activeStr;
             lblOpponentTimer.Text = idleStr;
@@ -626,7 +640,7 @@ public partial class GamePlayForm : BaseForm
         {
             int mins = Math.Max(0, totalMatchSeconds) / 60;
             int secs = Math.Max(0, totalMatchSeconds) % 60;
-            lblMatchTimer.Text = $"⏳ TỔNG LỰC: {mins:D2}:{secs:D2}";
+            lblMatchTimer.Text = $"TỔNG LỰC: {mins:D2}:{secs:D2}";
         }
 
         if (!_isOnline && totalMatchSeconds <= 0)
@@ -720,7 +734,7 @@ public partial class GamePlayForm : BaseForm
         {
             string sideStr = piece.Side == "red" ? "Phe Đỏ" : "Phe Xanh";
             float radius = BoardControl.GetFireRingRadius(piece.Kind);
-            AddChatLine($"[Trinh sát] 🔥 Đang soi vành đai lửa của {piece.DisplayName} ({sideStr}) - Bán kính {radius} nấc.");
+            AddChatLine($"[Trinh sát] Đang soi vành đai lửa của {piece.DisplayName} ({sideStr}) - Bán kính {radius} nấc.");
         }
         else
         {
@@ -888,26 +902,26 @@ public partial class GamePlayForm : BaseForm
             bool isMyTurn = board.CurrentTurn == _myColor;
             if (board.CurrentTurn == "red")
             {
-                lblTurn.Text = isMyTurn ? "LƯỢT ĐI:\n🔴 PHE ĐỎ (LƯỢT CỦA BẠN)" : "LƯỢT ĐI:\n🔴 PHE ĐỎ (ĐỐI THỦ)";
-                lblTurn.ForeColor = Color.FromArgb(192, 57, 43);
+                lblTurn.Text = isMyTurn ? "LƯỢT ĐI:\nPHE ĐỎ (LƯỢT CỦA BẠN)" : "LƯỢT ĐI:\nPHE ĐỎ (ĐỐI THỦ)";
+                lblTurn.ForeColor = BattlefieldTheme.TextRedTeam;
             }
             else
             {
-                lblTurn.Text = isMyTurn ? "LƯỢT ĐI:\n🔵 PHE XANH (LƯỢT CỦA BẠN)" : "LƯỢT ĐI:\n🔵 PHE XANH (ĐỐI THỦ)";
-                lblTurn.ForeColor = Color.FromArgb(41, 128, 185);
+                lblTurn.Text = isMyTurn ? "LƯỢT ĐI:\nPHE XANH (LƯỢT CỦA BẠN)" : "LƯỢT ĐI:\nPHE XANH (ĐỐI THỦ)";
+                lblTurn.ForeColor = BattlefieldTheme.TextBlueTeam;
             }
             return;
         }
 
         if (board.CurrentTurn == "red")
         {
-            lblTurn.Text = "LƯỢT ĐI:\n🔴 PHE ĐỎ (BẠN)";
-            lblTurn.ForeColor = Color.FromArgb(192, 57, 43);
+            lblTurn.Text = "LƯỢT ĐI:\nPHE ĐỎ (BẠN)";
+            lblTurn.ForeColor = BattlefieldTheme.TextRedTeam;
         }
         else
         {
-            lblTurn.Text = "LƯỢT ĐI:\n🔵 PHE XANH (ĐỐI THỦ)";
-            lblTurn.ForeColor = Color.FromArgb(41, 128, 185);
+            lblTurn.Text = "LƯỢT ĐI:\nPHE XANH (ĐỐI THỦ)";
+            lblTurn.ForeColor = BattlefieldTheme.TextBlueTeam;
         }
     }
 
@@ -916,7 +930,8 @@ public partial class GamePlayForm : BaseForm
         int redScore = board.Pieces.Where(p => p.Side == "red" && p.IsAlive).Sum(p => p.Score);
         int blueScore = board.Pieces.Where(p => p.Side == "blue" && p.IsAlive).Sum(p => p.Score);
 
-        if (_isOnline && _myColor == "blue")
+        string bottomSide = board.IsFlipped ? "blue" : "red";
+        if (bottomSide == "blue")
         {
             lblPlayerScore.Text = $"Lực lượng (Xanh): {blueScore}đ";
             lblOpponentScore.Text = $"Lực lượng (Đỏ): {redScore}đ";

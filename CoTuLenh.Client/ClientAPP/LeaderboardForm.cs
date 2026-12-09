@@ -74,21 +74,28 @@ public partial class LeaderboardForm : BaseForm
         int rank = 1;
         foreach (var u in users)
         {
-            string rankStr = rank switch
-            {
-                1 => "🥇 Top 1",
-                2 => "🥈 Top 2",
-                3 => "🥉 Top 3",
-                _ => $"  {rank}"
-            };
+            string rankStr = rank <= 3 ? $"#{rank}" : $" {rank}";
 
-            dgvLeaderboard.Rows.Add(
+            int rowIdx = dgvLeaderboard.Rows.Add(
                 rankStr,
                 u.Username,
                 u.EloRating,
                 $"{u.Wins} trận",
                 $"{u.WinRate}%"
             );
+
+            if (rank <= 3)
+            {
+                Color medalColor = rank switch
+                {
+                    1 => Color.FromArgb(245, 204, 72),
+                    2 => Color.FromArgb(210, 218, 226),
+                    _ => Color.FromArgb(214, 152, 92)
+                };
+                var row = dgvLeaderboard.Rows[rowIdx];
+                row.DefaultCellStyle.ForeColor = medalColor;
+                row.DefaultCellStyle.Font = new Font("Segoe UI", 9.5F, FontStyle.Bold);
+            }
             rank++;
         }
 

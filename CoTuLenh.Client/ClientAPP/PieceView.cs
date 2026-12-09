@@ -38,15 +38,46 @@ public class PieceView
 
     public virtual void Draw(Graphics g, Rectangle rect)
     {
+        DrawWithSkin(g, rect, InventoryService.Instance.EquippedSkinId);
+    }
+
+    public void DrawWithSkin(Graphics g, Rectangle rect, string skinId)
+    {
         g.SmoothingMode = SmoothingMode.AntiAlias;
 
-        // 1. Đổ bóng quân cờ
+        switch (skinId)
+        {
+            case PieceSkinCatalog.CamoTacticalId:
+                DrawCamoTacticalShell(g, rect);
+                break;
+            case PieceSkinCatalog.IroncladGoldId:
+                DrawIroncladGoldShell(g, rect);
+                break;
+            case PieceSkinCatalog.ObsidianNeonId:
+                DrawObsidianNeonShell(g, rect);
+                break;
+            default:
+                DrawClassicShell(g, rect);
+                break;
+        }
+
+        // 4. Vẽ biểu tượng quân cờ (Logo/Icon vector ở chính giữa quân)
+        DrawPieceIcon(g, rect);
+
+        // 5. Huy hiệu Quân Anh Hùng: khung vòng nguyệt quế màu vàng + ngôi sao ở giữa dưới
+        if (IsHero)
+        {
+            DrawHeroLaurelWreath(g, rect);
+        }
+    }
+
+    private void DrawClassicShell(Graphics g, Rectangle rect)
+    {
         using (var shadowBrush = new SolidBrush(Color.FromArgb(60, 0, 0, 0)))
         {
             g.FillEllipse(shadowBrush, rect.X + 2, rect.Y + 3, rect.Width - 4, rect.Height - 4);
         }
 
-        // 2. Thân quân cờ gradient tròn
         using (var path = new GraphicsPath())
         {
             path.AddEllipse(rect.X + 2, rect.Y + 2, rect.Width - 4, rect.Height - 4);
@@ -55,7 +86,6 @@ public class PieceView
                 g.FillPath(gradientBrush, path);
             }
 
-            // Viền kim loại ngoài
             Color rimColor = IsHero ? Color.FromArgb(241, 196, 15) : (Side == "red" ? Color.FromArgb(218, 165, 32) : Color.FromArgb(189, 195, 199));
             using (var borderPen = new Pen(rimColor, IsHero ? 2.5f : 2.0f))
             {
@@ -63,20 +93,143 @@ public class PieceView
             }
         }
 
-        // 3. Vòng tròn viền trong
         using (var innerPen = new Pen(Color.FromArgb(190, 255, 255, 255), 1.2f))
         {
             g.DrawEllipse(innerPen, rect.X + 5, rect.Y + 5, rect.Width - 10, rect.Height - 10);
         }
+    }
 
-        // 4. Vẽ biểu tượng quân cờ (Logo/Icon vector ở chính giữa quân)
-        DrawPieceIcon(g, rect);
-
-        // 5. Huy hiệu Quân Anh Hùng: khung vòng nguyệt quế màu vàng + ngôi sao ở giữa dưới (theo mẫu)
-        if (IsHero)
+    private void DrawCamoTacticalShell(Graphics g, Rectangle rect)
+    {
+        var shadowPoly = CreateRegularPolygon(rect, 6, -90f, 1.5f, 2.5f, -2f);
+        using (var shadowBrush = new SolidBrush(Color.FromArgb(75, 0, 0, 0)))
         {
-            DrawHeroLaurelWreath(g, rect);
+            g.FillPolygon(shadowBrush, shadowPoly);
         }
+
+        var poly = CreateRegularPolygon(rect, 6, -90f, 0f, 0f, -2f);
+        Color topCol = Side == "red" ? Color.FromArgb(148, 52, 44) : Color.FromArgb(46, 94, 128);
+        Color botCol = Side == "red" ? Color.FromArgb(84, 34, 30) : Color.FromArgb(26, 52, 74);
+
+        using (var path = new GraphicsPath())
+        {
+            path.AddPolygon(poly);
+            using (var grad = new LinearGradientBrush(rect, topCol, botCol, LinearGradientMode.Vertical))
+            {
+                g.FillPath(grad, path);
+            }
+
+            // Diagonal camo tactical stripe
+            var oldClip = g.Clip;
+            g.SetClip(path, CombineMode.Intersect);
+            using (var camoBrush = new SolidBrush(Color.FromArgb(45, 76, 92, 54)))
+            {
+                g.FillPolygon(camoBrush, new[]
+                {
+                    new PointF(rect.X, rect.Y + rect.Height * 0.35f),
+                    new PointF(rect.Right, rect.Y + rect.Height * 0.12f),
+                    new PointF(rect.Right, rect.Y + rect.Height * 0.50f),
+                    new PointF(rect.X, rect.Y + rect.Height * 0.72f)
+                });
+            }
+            g.Clip = oldClip;
+
+            Color rim = IsHero ? Color.FromArgb(245, 204, 72) : Color.FromArgb(156, 186, 128);
+            using (var borderPen = new Pen(rim, IsHero ? 2.4f : 1.9f) { LineJoin = LineJoin.Round })
+            {
+                g.DrawPolygon(borderPen, poly);
+            }
+        }
+
+        var innerPoly = CreateRegularPolygon(rect, 6, -90f, 0f, 0f, -5.2f);
+        using var innerPen = new Pen(Color.FromArgb(120, 220, 232, 205), 1f);
+        g.DrawPolygon(innerPen, innerPoly);
+    }
+
+    private void DrawIroncladGoldShell(Graphics g, Rectangle rect)
+    {
+        var shadowPoly = CreateRegularPolygon(rect, 8, -67.5f, 1.5f, 2.8f, -2f);
+        using (var shadowBrush = new SolidBrush(Color.FromArgb(85, 0, 0, 0)))
+        {
+            g.FillPolygon(shadowBrush, shadowPoly);
+        }
+
+        var poly = CreateRegularPolygon(rect, 8, -67.5f, 0f, 0f, -2f);
+        Color topCol = Side == "red" ? Color.FromArgb(182, 48, 38) : Color.FromArgb(36, 108, 168);
+        Color botCol = Side == "red" ? Color.FromArgb(98, 22, 18) : Color.FromArgb(18, 48, 84);
+
+        using (var grad = new LinearGradientBrush(rect, topCol, botCol, LinearGradientMode.ForwardDiagonal))
+        {
+            g.FillPolygon(grad, poly);
+        }
+
+        Color brass = Color.FromArgb(238, 198, 86);
+        using (var outerPen = new Pen(brass, IsHero ? 2.6f : 2.1f) { LineJoin = LineJoin.Round })
+        {
+            g.DrawPolygon(outerPen, poly);
+        }
+
+        var innerPoly = CreateRegularPolygon(rect, 8, -67.5f, 0f, 0f, -5f);
+        using (var innerPen = new Pen(Color.FromArgb(170, 250, 224, 130), 1.1f))
+        {
+            g.DrawPolygon(innerPen, innerPoly);
+        }
+
+        // Brass corner rivets
+        using var rivetBrush = new SolidBrush(Color.FromArgb(250, 228, 130));
+        for (int i = 0; i < poly.Length; i += 2)
+        {
+            g.FillEllipse(rivetBrush, poly[i].X - 1.4f, poly[i].Y - 1.4f, 2.8f, 2.8f);
+        }
+    }
+
+    private void DrawObsidianNeonShell(Graphics g, Rectangle rect)
+    {
+        var shadowPoly = CreateRegularPolygon(rect, 8, -67.5f, 1.5f, 2.8f, -2f);
+        using (var shadowBrush = new SolidBrush(Color.FromArgb(95, 0, 0, 0)))
+        {
+            g.FillPolygon(shadowBrush, shadowPoly);
+        }
+
+        var poly = CreateRegularPolygon(rect, 8, -67.5f, 0f, 0f, -2f);
+        Color neon = Side == "red" ? Color.FromArgb(255, 92, 82) : Color.FromArgb(64, 212, 255);
+        Color coreTop = Side == "red" ? Color.FromArgb(52, 22, 26) : Color.FromArgb(18, 36, 52);
+        Color coreBot = Color.FromArgb(16, 18, 22);
+
+        using (var grad = new LinearGradientBrush(rect, coreTop, coreBot, LinearGradientMode.Vertical))
+        {
+            g.FillPolygon(grad, poly);
+        }
+
+        // Outer neon aura + crisp rim
+        using (var glowPen = new Pen(Color.FromArgb(95, neon), 4.2f) { LineJoin = LineJoin.Round })
+        {
+            g.DrawPolygon(glowPen, poly);
+        }
+        using (var rimPen = new Pen(IsHero ? Color.FromArgb(250, 220, 90) : neon, 1.9f) { LineJoin = LineJoin.Round })
+        {
+            g.DrawPolygon(rimPen, poly);
+        }
+
+        var innerPoly = CreateRegularPolygon(rect, 8, -67.5f, 0f, 0f, -5.5f);
+        using var innerPen = new Pen(Color.FromArgb(135, neon), 1f);
+        g.DrawPolygon(innerPen, innerPoly);
+    }
+
+    private static PointF[] CreateRegularPolygon(Rectangle rect, int sides, float startDeg, float offsetX, float offsetY, float inset)
+    {
+        float cx = rect.X + rect.Width * 0.5f + offsetX;
+        float cy = rect.Y + rect.Height * 0.5f + offsetY;
+        float rx = Math.Max(4f, rect.Width * 0.5f + inset);
+        float ry = Math.Max(4f, rect.Height * 0.5f + inset);
+
+        var pts = new PointF[sides];
+        for (int i = 0; i < sides; i++)
+        {
+            float rad = (startDeg + i * (360f / sides)) * (MathF.PI / 180f);
+            pts[i] = new PointF(cx + MathF.Cos(rad) * rx, cy + MathF.Sin(rad) * ry);
+        }
+        return pts;
     }
 
     private void DrawHeroLaurelWreath(Graphics g, Rectangle rect)

@@ -100,7 +100,7 @@ partial class RoomForm
         pnlHost.Controls.Add(lblHostName);
         pnlHost.Controls.Add(lblHostStatus);
 
-        lblHostTitle.Text = "★ CHỦ PHÒNG (ĐỎ) ★";
+        lblHostTitle.Text = "CHỦ PHÒNG (PHE ĐỎ)";
         lblHostTitle.Font = new Font("Segoe UI", 11F, FontStyle.Bold);
         lblHostTitle.ForeColor = Color.FromArgb(192, 57, 43);
         lblHostTitle.Location = new Point(20, 20);
@@ -129,7 +129,7 @@ partial class RoomForm
         pnlGuest.Controls.Add(lblGuestName);
         pnlGuest.Controls.Add(lblGuestStatus);
 
-        lblGuestTitle.Text = "⚔ ĐỐI THỦ (XANH) ⚔";
+        lblGuestTitle.Text = "ĐỐI THỦ (PHE XANH)";
         lblGuestTitle.Font = new Font("Segoe UI", 11F, FontStyle.Bold);
         lblGuestTitle.ForeColor = Color.FromArgb(41, 128, 185);
         lblGuestTitle.Location = new Point(20, 20);
@@ -168,8 +168,8 @@ partial class RoomForm
         txtChatInput.PlaceholderText = "Nhập tin nhắn...";
 
         btnSendChat.Text = "Gửi";
-        btnSendChat.Location = new Point(200, 320);
-        btnSendChat.Size = new Size(60, 29);
+        btnSendChat.Location = new Point(195, 320);
+        btnSendChat.Size = new Size(65, 29);
         btnSendChat.BackColor = Color.FromArgb(31, 58, 95);
         btnSendChat.ForeColor = Color.White;
         btnSendChat.FlatStyle = FlatStyle.Flat;
@@ -184,21 +184,23 @@ partial class RoomForm
         pnlBottom.Controls.Add(btnLeave);
         pnlBottom.Controls.Add(btnAction);
 
-        btnLeave.Text = "← Rời phòng";
+        btnLeave.Text = "Rời phòng";
         btnLeave.Location = new Point(30, 20);
-        btnLeave.Size = new Size(130, 42);
+        btnLeave.Size = new Size(135, 42);
         btnLeave.BackColor = Color.FromArgb(235, 240, 245);
         btnLeave.FlatStyle = FlatStyle.Flat;
         btnLeave.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
+        TacticalIcons.ApplyButtonIcon(btnLeave, TacticalIcons.BackArrow);
         btnLeave.Click += btnLeave_Click;
 
         btnAction.Text = "Bắt đầu trận đấu";
         btnAction.Location = new Point(380, 18);
-        btnAction.Size = new Size(200, 45);
+        btnAction.Size = new Size(210, 45);
         btnAction.BackColor = Color.FromArgb(39, 174, 96);
         btnAction.ForeColor = Color.White;
         btnAction.FlatStyle = FlatStyle.Flat;
         btnAction.Font = new Font("Segoe UI", 11F, FontStyle.Bold);
+        TacticalIcons.ApplyButtonIcon(btnAction, TacticalIcons.Check);
         btnAction.Click += btnAction_Click;
 
         // 

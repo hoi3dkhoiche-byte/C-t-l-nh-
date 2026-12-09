@@ -84,6 +84,8 @@ internal static class Program
                 return new { room_code = realtime.CurrentRoomCode, your_color = realtime.YourColor, game = realtime.CurrentGame, user = SessionService.Instance.CurrentUser };
             case "board_assert":
                 return AssertBoard(command);
+            case "flip_assert":
+                return AssertFlip();
             default:
                 throw new ArgumentException("Unknown command: " + name);
         }
@@ -123,6 +125,71 @@ internal static class Program
         if (!thread.Join(TimeSpan.FromSeconds(10))) throw new TimeoutException("Board assertion thread timed out.");
         if (failure != null) throw failure;
         return new { authoritative_board = true, ownership_and_turn_guards = true };
+    }
+
+    private static object AssertFlip()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                using var board = new BoardControl { Width = 620, Height = 700 };
+                Check(!board.IsFlipped, "Default red board should not be flipped.");
+                Check(board.GridToScreen(6, 0).Y > board.GridToScreen(6, 11).Y, "Red commander should be at bottom when not flipped.");
+                Check(board.GridToScreen(0, 0).X < board.GridToScreen(10, 0).X, "Sea should be on the left when not flipped.");
+
+                for (int x = 0; x < BoardControl.COLS; x++)
+                {
+                    for (int y = 0; y < BoardControl.ROWS; y++)
+                    {
+                        var pt = board.GridToScreen(x, y);
+                        var mapped = board.ScreenToGrid(pt.X, pt.Y);
+                        Check(mapped.HasValue && mapped.Value.X == x && mapped.Value.Y == y,
+                            $"Unflipped ScreenToGrid round-trip failed at ({x},{y}).");
+                    }
+                }
+
+                using (var bmpNormal = new System.Drawing.Bitmap(620, 700))
+                {
+                    board.DrawToBitmap(bmpNormal, new System.Drawing.Rectangle(0, 0, 620, 700));
+                }
+
+                board.PlayerSide = "blue";
+                Check(board.IsFlipped, "Setting PlayerSide='blue' should auto-flip board.");
+                Check(board.GridToScreen(6, 11).Y > board.GridToScreen(6, 0).Y, "Blue commander should be at bottom when flipped.");
+                Check(board.GridToScreen(0, 10).X > board.GridToScreen(10, 10).X, "Sea should be on the right when flipped 180 degrees.");
+
+                for (int x = 0; x < BoardControl.COLS; x++)
+                {
+                    for (int y = 0; y < BoardControl.ROWS; y++)
+                    {
+                        var pt = board.GridToScreen(x, y);
+                        var mapped = board.ScreenToGrid(pt.X, pt.Y);
+                        Check(mapped.HasValue && mapped.Value.X == x && mapped.Value.Y == y,
+                            $"Flipped ScreenToGrid round-trip failed at ({x},{y}).");
+                    }
+                }
+
+                using (var bmpFlipped = new System.Drawing.Bitmap(620, 700))
+                {
+                    board.DrawToBitmap(bmpFlipped, new System.Drawing.Rectangle(0, 0, 620, 700));
+                }
+
+                board.PlayerSide = "red";
+                Check(!board.IsFlipped, "Setting PlayerSide='red' should unflip board.");
+                using (var bmpToggledBack = new System.Drawing.Bitmap(620, 700))
+                {
+                    board.DrawToBitmap(bmpToggledBack, new System.Drawing.Rectangle(0, 0, 620, 700));
+                }
+            }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        if (!thread.Join(TimeSpan.FromSeconds(10))) throw new TimeoutException("Flip assertion thread timed out.");
+        if (failure != null) throw failure;
+        return new { flipped_blue_perspective = true, round_trip_132_cells = true, bitmap_render = true };
     }
 
     private static void Check(bool condition, string message)

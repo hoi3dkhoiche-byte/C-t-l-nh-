@@ -100,6 +100,24 @@ public class RoomJoinedEvent
     public ResyncGameDto? Game { get; set; }
 }
 
+public class QuickMatchFoundEvent
+{
+    [JsonPropertyName("room_code")]
+    public string RoomCode { get; set; } = "";
+
+    [JsonPropertyName("host_user_id")]
+    public int HostUserId { get; set; }
+
+    [JsonPropertyName("host_username")]
+    public string HostUsername { get; set; } = "";
+
+    [JsonPropertyName("guest_username")]
+    public string? GuestUsername { get; set; }
+
+    [JsonPropertyName("bet_amount")]
+    public int BetAmount { get; set; }
+}
+
 public class PlayerJoinedEvent
 {
     [JsonPropertyName("user_id")]
@@ -357,8 +375,11 @@ public sealed class RealtimeService
     public event Action<string>? OnChatRejected;
     public event Action<string>? OnRoomNotice;
 
-    // Sự kiện Phòng chờ (RoomForm)
+    // Sự kiện Phòng chờ (RoomForm) & Ghép nhanh
     public event Action<RoomJoinedEvent>? OnRoomJoined;
+    public event Action? OnQuickMatchQueued;
+    public event Action? OnQuickMatchCancelled;
+    public event Action<QuickMatchFoundEvent>? OnQuickMatchFound;
     public event Action<PlayerJoinedEvent>? OnPlayerJoined;
     public event Action<PlayerLeftEvent>? OnPlayerLeft;
     public event Action<JoinPendingEvent>? OnJoinPending;
@@ -808,6 +829,28 @@ public sealed class RealtimeService
             return Task.CompletedTask;
         });
 
+        socket.On("quick_match_queued", ctx =>
+        {
+            if (!ReferenceEquals(_socket, socket)) return Task.CompletedTask;
+            OnQuickMatchQueued?.Invoke();
+            return Task.CompletedTask;
+        });
+
+        socket.On("quick_match_cancelled", ctx =>
+        {
+            if (!ReferenceEquals(_socket, socket)) return Task.CompletedTask;
+            OnQuickMatchCancelled?.Invoke();
+            return Task.CompletedTask;
+        });
+
+        socket.On("quick_match_found", ctx =>
+        {
+            if (!ReferenceEquals(_socket, socket)) return Task.CompletedTask;
+            var ev = TryGetPayload<QuickMatchFoundEvent>(ctx);
+            if (ev != null) OnQuickMatchFound?.Invoke(ev);
+            return Task.CompletedTask;
+        });
+
         socket.On("leaderboard_updated", ctx =>
         {
             if (!ReferenceEquals(_socket, socket)) return Task.CompletedTask;
@@ -920,6 +963,23 @@ public sealed class RealtimeService
 
         await _socket.EmitAsync("join_room", [new { room_code = roomCode.Trim() }]);
         return true;
+    }
+
+    public async Task<bool> JoinQuickMatchAsync()
+    {
+        if (!await ConnectAsync()) return false;
+        if (_socket == null || !_socket.Connected) return false;
+
+        await _socket.EmitAsync("quick_match_join", [new { }]);
+        return true;
+    }
+
+    public async Task CancelQuickMatchAsync()
+    {
+        if (_socket != null && _socket.Connected)
+        {
+            await _socket.EmitAsync("quick_match_cancel", [new { }]);
+        }
     }
 
     public async Task AnswerJoinAsync(bool accept)

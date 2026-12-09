@@ -30,7 +30,7 @@ public partial class BoardControl
         animTargetKind = null;
         animImpactProgress = 1.0f;
         pendingPostExplosionAction = onComplete;
-        animationTimer.Start();
+        StartBoardAnimation(isCombat: false);
         Invalidate();
     }
 
@@ -71,7 +71,7 @@ public partial class BoardControl
         animTargetPieces = targets.ToList();
         animTargetKind = targetKind;
         pendingPostExplosionAction = onComplete;
-        animationTimer.Start();
+        StartBoardAnimation(isCombat: true);
         Invalidate();
     }
 
@@ -93,7 +93,7 @@ public partial class BoardControl
         animTargetKind = targets.FirstOrDefault()?.Kind;
         animImpactProgress = 0.42f;
         pendingPostExplosionAction = onComplete;
-        animationTimer.Start();
+        StartBoardAnimation(isCombat: true);
         Invalidate();
     }
 
@@ -920,7 +920,7 @@ public partial class BoardControl
         animTargetKind = null;
         animImpactProgress = 1.0f;
         pendingPostExplosionAction = onComplete;
-        animationTimer.Start();
+        StartBoardAnimation(isCombat: true);
         Invalidate();
     }
 
@@ -947,7 +947,7 @@ public partial class BoardControl
         animTargetKind = PieceKind.Commander;
         animImpactProgress = 0.45f;
         pendingPostExplosionAction = onComplete;
-        animationTimer.Start();
+        StartBoardAnimation(isCombat: true);
         Invalidate();
     }
 

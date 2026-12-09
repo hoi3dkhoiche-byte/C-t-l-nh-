@@ -732,6 +732,8 @@ def handle_connect(auth=None):
 @socketio.on("disconnect")
 def handle_disconnect(reason=None):
     user_id = connected_users.pop(request.sid, None)
+    with rooms_lock:
+        quick_match_queue[:] = [q for q in quick_match_queue if q["sid"] != request.sid]
     cancel_pending_join(request.sid)
     if not hold_seat(request.sid, user_id):
         remove_from_room(request.sid, user_id)
@@ -830,6 +832,7 @@ JOIN_REQUEST_TIMEOUT = int(os.getenv("JOIN_REQUEST_TIMEOUT", "20"))
 JOIN_COOLDOWN = 60
 pending_joins = {}   # room_code -> yêu cầu vào phòng đang chờ chủ phòng duyệt
 join_cooldowns = {}  # (room_code, user_id) -> thời điểm được xin vào lại
+quick_match_queue = []  # [{"sid": ..., "user_id": ..., "username": ...}]
 
 
 def game_snapshot(state):
@@ -854,6 +857,79 @@ def player_names(players):
         u = db.session.get(User, uid) if uid is not None else None
         names[color] = u.username if u is not None else None
     return names
+
+
+@socketio.on("quick_match_join")
+def handle_quick_match_join(data=None):
+    user_id = connected_users.get(request.sid)
+    if user_id is None:
+        emit("error", {"code": "AUTH_REQUIRED", "message": "Cần đăng nhập"})
+        return
+
+    user = db.session.get(User, user_id)
+    if user is None:
+        emit("error", {"code": "AUTH_REQUIRED", "message": "Không tìm thấy người dùng"})
+        return
+    if is_banned(user):
+        emit("error", {
+            "code": "BANNED",
+            "message": "Tài khoản đang bị cấm chơi do bỏ ván nhiều lần",
+            "banned_until": user.banned_until.isoformat(),
+        })
+        return
+    if user_rooms.get(request.sid) is not None:
+        emit("error", {"code": "ALREADY_IN_ROOM", "message": "Bạn đang ở phòng khác"})
+        return
+
+    opponent = None
+    with rooms_lock:
+        quick_match_queue[:] = [
+            q for q in quick_match_queue
+            if q["sid"] in connected_users
+            and q["sid"] != request.sid
+            and q["user_id"] != user_id
+            and user_rooms.get(q["sid"]) is None
+        ]
+        if quick_match_queue:
+            opponent = quick_match_queue.pop(0)
+        else:
+            quick_match_queue.append({
+                "sid": request.sid,
+                "user_id": user_id,
+                "username": user.username,
+            })
+
+    if opponent is None:
+        emit("quick_match_queued", {"status": "waiting"})
+        return
+
+    room = Room(
+        room_code=generate_room_code(),
+        host_user_id=opponent["user_id"],
+        status="waiting",
+    )
+    db.session.add(room)
+    db.session.commit()
+
+    with rooms_lock:
+        active_rooms[room.room_code] = {"red": opponent["user_id"], "blue": user_id}
+
+    payload = {
+        "room_code": room.room_code,
+        "host_user_id": opponent["user_id"],
+        "host_username": opponent["username"],
+        "guest_username": user.username,
+        "bet_amount": 0,
+    }
+    socketio.emit("quick_match_found", payload, to=opponent["sid"])
+    socketio.emit("quick_match_found", payload, to=request.sid)
+
+
+@socketio.on("quick_match_cancel")
+def handle_quick_match_cancel(data=None):
+    with rooms_lock:
+        quick_match_queue[:] = [q for q in quick_match_queue if q["sid"] != request.sid]
+    emit("quick_match_cancelled", {"status": "cancelled"})
 
 
 @socketio.on("join_room")

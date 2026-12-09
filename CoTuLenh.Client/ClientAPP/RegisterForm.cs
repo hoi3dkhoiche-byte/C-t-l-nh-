@@ -4,9 +4,23 @@ namespace ClientAPP;
 
 public partial class RegisterForm : BaseForm
 {
+    private Image? _bgImage;
+
     public RegisterForm()
     {
         InitializeComponent();
+        DoubleBuffered = true;
+        _bgImage = BattlefieldTheme.LoadBackgroundImage("auth_bg.jpg");
+        this.FormClosed += (_, _) =>
+        {
+            _bgImage?.Dispose();
+            _bgImage = null;
+        };
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        BattlefieldTheme.DrawCoverBackground(e.Graphics, ClientRectangle, _bgImage, 165);
     }
 
     private async void btnRegister_Click(object sender, EventArgs e)
