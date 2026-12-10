@@ -11,6 +11,7 @@ public sealed class AppSettings
 
     public bool AnimationsEnabled { get; set; } = true;
     public bool SfxEnabled { get; set; } = true;
+    public int BgmVolume { get; set; } = 60;
 
     public event Action? OnSettingsChanged;
 
@@ -18,6 +19,7 @@ public sealed class AppSettings
     {
         public bool AnimationsEnabled { get; set; } = true;
         public bool SfxEnabled { get; set; } = true;
+        public int BgmVolume { get; set; } = 60;
     }
 
     private static AppSettings Load()
@@ -33,6 +35,7 @@ public sealed class AppSettings
                 {
                     settings.AnimationsEnabled = dto.AnimationsEnabled;
                     settings.SfxEnabled = dto.SfxEnabled;
+                    settings.BgmVolume = Math.Clamp(dto.BgmVolume, 0, 100);
                 }
             }
         }
@@ -50,7 +53,8 @@ public sealed class AppSettings
             var dto = new SettingsDto
             {
                 AnimationsEnabled = AnimationsEnabled,
-                SfxEnabled = SfxEnabled
+                SfxEnabled = SfxEnabled,
+                BgmVolume = Math.Clamp(BgmVolume, 0, 100)
             };
             string json = JsonSerializer.Serialize(dto, new JsonSerializerOptions { WriteIndented = true });
             File.WriteAllText(SettingsPath, json);

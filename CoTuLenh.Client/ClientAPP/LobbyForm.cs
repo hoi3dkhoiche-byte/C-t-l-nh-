@@ -18,6 +18,7 @@ public partial class LobbyForm : BaseForm
     private int? _currentEliteRank = null;
     private int _newsIndex = 0;
     private float _quickJoinBoostPhase = 0f;
+    private float _quickJoinFirePhase = 0f;
     private Image? _bgImage;
 
     private bool _isQuickMatching = false;
@@ -356,6 +357,7 @@ public partial class LobbyForm : BaseForm
         }
 
         UpdateUserInfoDisplay();
+        BgmService.StartLobbyMusic();
         _ = RealtimeService.Instance.ConnectAsync();
         await RefreshRankAsync();
 
@@ -398,6 +400,7 @@ public partial class LobbyForm : BaseForm
 
     private void LobbyForm_FormClosed(object? sender, FormClosedEventArgs e)
     {
+        BgmService.Stop();
         if (_isQuickMatching)
         {
             _isQuickMatching = false;
@@ -448,6 +451,13 @@ public partial class LobbyForm : BaseForm
                     if (sec != _lastQueueSeconds)
                     {
                         _lastQueueSeconds = sec;
+                        w.InvalidateContent();
+                        dirty = true;
+                    }
+                    if (AppSettings.Instance.AnimationsEnabled)
+                    {
+                        _quickJoinFirePhase += 0.016f * 7.5f;
+                        if (_quickJoinFirePhase > 1000f) _quickJoinFirePhase -= 1000f;
                         w.InvalidateContent();
                         dirty = true;
                     }
@@ -547,27 +557,7 @@ public partial class LobbyForm : BaseForm
 
     private void LoadBackgroundImage()
     {
-        string[] candidates =
-        {
-            Path.Combine(AppContext.BaseDirectory, "lobby_bg.jpg"),
-            Path.Combine(Directory.GetCurrentDirectory(), "lobby_bg.jpg")
-        };
-
-        foreach (var path in candidates)
-        {
-            if (File.Exists(path))
-            {
-                try
-                {
-                    _bgImage = Image.FromFile(path);
-                    break;
-                }
-                catch
-                {
-                    // Fallback to gradient if file cannot be loaded
-                }
-            }
-        }
+        _bgImage = BattlefieldTheme.LoadBackgroundImage("lobby_bg.jpg");
     }
 
     private void DrawTacticalBackground(Graphics g)
@@ -769,6 +759,8 @@ public partial class LobbyForm : BaseForm
 
         if (_isQuickMatching)
         {
+            DrawQuickJoinBottomFire(g, r, animOn);
+
             int elapsedSec = Math.Max(0, (int)(DateTime.Now - _quickMatchStartedAt).TotalSeconds);
             string timerText = $"{elapsedSec / 60:D2}:{elapsedSec % 60:D2}";
 
@@ -791,8 +783,8 @@ public partial class LobbyForm : BaseForm
             using var cancelSubBrush = new SolidBrush(Color.FromArgb(245, 208, 208));
 
             var sfCancel = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-            g.DrawString("HỦY GHÉP", cancelTitleFont, cancelTitleBrush, new RectangleF(10, 24, r.Width - 20, 40), sfCancel);
-            g.DrawString("Đang tìm đối thủ trong hàng đợi...", cancelSubFont, cancelSubBrush, new RectangleF(10, 66, r.Width - 20, 24), sfCancel);
+            g.DrawString("HỦY GHÉP", cancelTitleFont, cancelTitleBrush, new RectangleF(10, 22, r.Width - 20, 38), sfCancel);
+            g.DrawString("Đang tìm đối thủ trong hàng đợi...", cancelSubFont, cancelSubBrush, new RectangleF(10, 60, r.Width - 20, 22), sfCancel);
             return;
         }
 
@@ -814,6 +806,69 @@ public partial class LobbyForm : BaseForm
         }
 
         g.DrawString("Tìm đối thủ ngẫu nhiên ngay", subFont, subBrush, new RectangleF(10, 62, r.Width - 20, 26), sf);
+    }
+
+    private void DrawQuickJoinBottomFire(Graphics g, RectangleF r, bool animOn)
+    {
+        // Subtle ember glow along the bottom edge
+        var glowRect = new RectangleF(0, r.Height - 24, r.Width, 24);
+        using (var emberGlow = new LinearGradientBrush(
+            glowRect,
+            Color.FromArgb(0, 239, 68, 68),
+            Color.FromArgb(135, 249, 115, 22),
+            LinearGradientMode.Vertical))
+        {
+            g.FillRectangle(emberGlow, glowRect);
+        }
+
+        if (!animOn) return;
+
+        // Flickering small flame tongues along the bottom edge
+        const int flameCount = 18;
+        float step = (r.Width - 16f) / flameCount;
+        for (int i = 0; i < flameCount; i++)
+        {
+            float fx = 8f + (i + 0.5f) * step;
+            float wave1 = MathF.Sin(_quickJoinFirePhase * 1.4f + i * 1.7f);
+            float wave2 = MathF.Cos(_quickJoinFirePhase * 2.1f + i * 2.3f);
+            float hOuter = 9f + (wave1 * 0.5f + 0.5f) * 8f + (wave2 * 0.5f + 0.5f) * 4f;
+            float wOuter = step * 0.82f;
+
+            var outerPts = new[]
+            {
+                new PointF(fx - wOuter * 0.5f, r.Height),
+                new PointF(fx + wave2 * 2.2f, r.Height - hOuter),
+                new PointF(fx + wOuter * 0.5f, r.Height)
+            };
+            using (var outerBrush = new SolidBrush(Color.FromArgb(185, 249, 115, 22)))
+            {
+                g.FillPolygon(outerBrush, outerPts);
+            }
+
+            float hInner = hOuter * 0.58f;
+            float wInner = wOuter * 0.48f;
+            var innerPts = new[]
+            {
+                new PointF(fx - wInner * 0.5f, r.Height),
+                new PointF(fx + wave1 * 1.4f, r.Height - hInner),
+                new PointF(fx + wInner * 0.5f, r.Height)
+            };
+            using (var innerBrush = new SolidBrush(Color.FromArgb(225, 253, 224, 71)))
+            {
+                g.FillPolygon(innerBrush, innerPts);
+            }
+        }
+
+        // Tiny rising ember sparks from the bottom edge
+        for (int i = 0; i < 8; i++)
+        {
+            float t = (_quickJoinFirePhase * 0.22f + i * 0.137f) % 1f;
+            float ex = 16f + ((i * 31f + MathF.Sin(_quickJoinFirePhase + i) * 6f) % (r.Width - 32f));
+            float ey = r.Height - 4f - t * 24f;
+            int alpha = Math.Clamp((int)((1f - t) * 230), 0, 255);
+            using var sparkBrush = new SolidBrush(Color.FromArgb(alpha, 254, 215, 102));
+            g.FillEllipse(sparkBrush, ex, ey, 2.8f, 2.8f);
+        }
     }
 
     private static void DrawActionSubCard(Graphics g, RectangleF r, string title, string sub, Color accent)
@@ -1224,6 +1279,7 @@ public partial class LobbyForm : BaseForm
         }
         LoginForm.ClearRememberedSession();
         RankProgressionTracker.Reset();
+        BgmService.Stop();
         await RealtimeService.Instance.DisconnectAsync();
         SessionService.Instance.Logout();
         new LoginForm().Show();

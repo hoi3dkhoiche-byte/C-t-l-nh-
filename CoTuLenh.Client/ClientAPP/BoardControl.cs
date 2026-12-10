@@ -317,25 +317,15 @@ public partial class BoardControl : UserControl
         string baseDir = AppDomain.CurrentDomain.BaseDirectory;
         string fileName = "cotulenh_board_11x12.png";
 
-        try
-        {
-            string rootFile = @"d:\clone\C-t-l-nh-\cotulenh_board_11x12.png";
-            string localFile = Path.Combine(baseDir, fileName);
-            if (!File.Exists(localFile) && File.Exists(rootFile))
-            {
-                File.Copy(rootFile, localFile, true);
-            }
-        }
-        catch { }
-
         string[] searchPaths = new[]
         {
+            Path.Combine(baseDir, "res", fileName),
             Path.Combine(baseDir, fileName),
+            Path.Combine(baseDir, "..", "..", "..", "res", fileName),
             Path.Combine(baseDir, "..", "..", "..", fileName),
             Path.Combine(baseDir, "..", "..", "..", "..", fileName),
-            fileName,
-            @"d:\clone\C-t-l-nh-\cotulenh_board_11x12.png",
-            @"C:\Users\bonho\.gemini\antigravity\brain\cec71c46-79ec-44dc-8d06-d75f2d3f99a6\.user_uploaded\media_1793298595885_ba0e1dae.jpg"
+            Path.Combine("res", fileName),
+            fileName
         };
 
         foreach (var p in searchPaths)

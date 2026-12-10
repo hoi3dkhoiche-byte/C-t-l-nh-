@@ -235,10 +235,16 @@ public partial class ShopForm : BaseForm
             btnAction.BackColor = BattlefieldTheme.AccentOlive;
             btnAction.ForeColor = Color.White;
             btnAction.FlatAppearance.BorderColor = Color.FromArgb(146, 204, 126);
-            btnAction.Click += (_, _) =>
+            btnAction.Click += async (_, _) =>
             {
                 SfxService.PlayClick();
-                InventoryService.Instance.EquipSkin(skin.Id);
+                ShowLoading(true);
+                bool ok = await GameApiService.Instance.EquipSkinAsync(skin.Id);
+                ShowLoading(false);
+                if (!ok)
+                {
+                    ShowError(GameApiService.Instance.LastError ?? "Không thể trang bị skin!");
+                }
             };
         }
         else
@@ -247,12 +253,21 @@ public partial class ShopForm : BaseForm
             btnAction.BackColor = BattlefieldTheme.AccentBrassBtn;
             btnAction.ForeColor = Color.White;
             btnAction.FlatAppearance.BorderColor = BattlefieldTheme.AccentBrass;
-            btnAction.Click += (_, _) =>
+            btnAction.Click += async (_, _) =>
             {
                 SfxService.PlayClick();
-                if (!InventoryService.Instance.TryBuySkinWithTokens(skin.Id))
+                if (InventoryService.Instance.Tokens < skin.TokenCost)
                 {
                     ShowError($"Bạn cần {skin.TokenCost} Token để đổi skin \"{skin.Name}\" (hiện có {InventoryService.Instance.Tokens} Token).");
+                    return;
+                }
+
+                ShowLoading(true);
+                bool ok = await GameApiService.Instance.BuySkinWithTokensAsync(skin.Id);
+                ShowLoading(false);
+                if (!ok)
+                {
+                    ShowError(GameApiService.Instance.LastError ?? "Không thể đổi skin!");
                 }
                 else
                 {
@@ -266,7 +281,7 @@ public partial class ShopForm : BaseForm
         return card;
     }
 
-    private void HandleOpenLootbox(LootboxDef box)
+    private async void HandleOpenLootbox(LootboxDef box)
     {
         var user = SessionService.Instance.CurrentUser;
         if (user == null)
@@ -281,108 +296,27 @@ public partial class ShopForm : BaseForm
             return;
         }
 
-        SessionService.Instance.UpdateCoins(user.Coins - box.PriceCoins);
-        var reward = LootboxCatalog.Roll(box);
-        SfxService.PlayCapture();
-        ShowRewardDialog(box, reward);
+        ShowLoading(true);
+        var reward = await GameApiService.Instance.OpenLootboxAsync(box.Id);
+        ShowLoading(false);
+
+        if (reward == null)
+        {
+            ShowError(GameApiService.Instance.LastError ?? "Không thể mở hòm trên máy chủ!");
+            return;
+        }
+
+        await ShowRewardDialogAsync(box, reward);
     }
 
-    private void ShowRewardDialog(LootboxDef box, LootboxReward reward)
+    private async Task ShowRewardDialogAsync(LootboxDef box, LootboxReward reward)
     {
-        using var dlg = new Form
+        using var opener = new LootboxOpeningForm(box, reward, _previewRed, _previewBlue);
+        opener.ShowDialog(this);
+
+        if (opener.EquipSelected && reward.IsSkin && reward.Skin != null && !reward.IsDuplicate)
         {
-            Text = $"Kết quả mở {box.Name}",
-            Size = new Size(420, 320),
-            StartPosition = FormStartPosition.CenterParent,
-            FormBorderStyle = FormBorderStyle.FixedDialog,
-            MaximizeBox = false,
-            MinimizeBox = false,
-            BackColor = BattlefieldTheme.BgDark,
-            ForeColor = BattlefieldTheme.TextPrimary
-        };
-
-        var pnlPreview = new Panel
-        {
-            Location = new Point(30, 20),
-            Size = new Size(344, 110),
-            BackColor = BattlefieldTheme.BgPanel
-        };
-        pnlPreview.Paint += (_, e) =>
-        {
-            var g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            Color accent = reward.IsSkin && reward.Skin != null ? reward.Skin.RarityColor : BattlefieldTheme.AccentBrass;
-            using var pen = new Pen(accent, 1.5f);
-            g.DrawRectangle(pen, 0, 0, pnlPreview.Width - 1, pnlPreview.Height - 1);
-
-            if (reward.IsSkin && reward.Skin != null)
-            {
-                _previewRed.DrawWithSkin(g, new Rectangle(96, 24, 62, 62), reward.Skin.Id);
-                _previewBlue.DrawWithSkin(g, new Rectangle(186, 24, 62, 62), reward.Skin.Id);
-            }
-            else
-            {
-                using var coinFill = new SolidBrush(BattlefieldTheme.AccentBrass);
-                using var coinRim = new Pen(Color.FromArgb(254, 240, 158), 2.5f);
-                g.FillEllipse(coinFill, 142, 24, 60, 60);
-                g.DrawEllipse(coinRim, 142, 24, 60, 60);
-            }
-        };
-
-        string headline = reward.IsSkin && reward.Skin != null
-            ? (reward.IsDuplicate
-                ? $"Trùng Skin: {reward.Skin.Name}"
-                : $"Mở khóa Skin: {reward.Skin.Name}")
-            : $"Nhận được +{reward.TokensGranted} Token";
-
-        string detail = reward.IsSkin && reward.Skin != null
-            ? (reward.IsDuplicate
-                ? $"Bạn đã sở hữu skin này — quy đổi thành +{reward.TokensGranted} Token!"
-                : $"Phẩm chất: {reward.Skin.RarityLabel}\nSkin đã được thêm vào Kho Skin Quân Cờ.")
-            : $"Token dùng để đổi trực tiếp skin quân cờ trong Kho Skin.";
-
-        var lblHeadline = new Label
-        {
-            Text = headline,
-            Font = new Font("Segoe UI", 13F, FontStyle.Bold),
-            ForeColor = reward.IsSkin && reward.Skin != null ? reward.Skin.RarityColor : BattlefieldTheme.AccentBrass,
-            Location = new Point(20, 144),
-            Size = new Size(364, 28),
-            TextAlign = ContentAlignment.MiddleCenter
-        };
-
-        var lblDetail = new Label
-        {
-            Text = detail,
-            Font = new Font("Segoe UI", 9.5F),
-            ForeColor = BattlefieldTheme.TextSecondary,
-            Location = new Point(20, 176),
-            Size = new Size(364, 44),
-            TextAlign = ContentAlignment.MiddleCenter
-        };
-
-        var btnOk = new Button
-        {
-            Text = reward.IsSkin && reward.Skin != null && !reward.IsDuplicate ? "Trang bị ngay" : "Xác nhận",
-            DialogResult = DialogResult.OK,
-            Font = new Font("Segoe UI", 10F, FontStyle.Bold),
-            BackColor = BattlefieldTheme.AccentOlive,
-            ForeColor = Color.White,
-            FlatStyle = FlatStyle.Flat,
-            Size = new Size(160, 38),
-            Location = new Point(122, 232),
-            Cursor = Cursors.Hand
-        };
-        btnOk.FlatAppearance.BorderSize = 1;
-        btnOk.FlatAppearance.BorderColor = Color.FromArgb(146, 204, 126);
-
-        dlg.Controls.AddRange(new Control[] { pnlPreview, lblHeadline, lblDetail, btnOk });
-        dlg.AcceptButton = btnOk;
-        dlg.ShowDialog(this);
-
-        if (reward.IsSkin && reward.Skin != null && !reward.IsDuplicate)
-        {
-            InventoryService.Instance.EquipSkin(reward.Skin.Id);
+            await GameApiService.Instance.EquipSkinAsync(reward.Skin.Id);
         }
     }
 }

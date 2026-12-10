@@ -20,6 +20,7 @@ public sealed class SessionService
         {
             Token = token;
         }
+        InventoryService.Instance.SyncFromUser(user);
         OnUserDataChanged?.Invoke();
     }
 
@@ -56,6 +57,7 @@ public sealed class SessionService
     {
         CurrentUser = null;
         Token = null;
+        InventoryService.Instance.SyncFromUser(null);
         OnUserDataChanged?.Invoke();
     }
 }

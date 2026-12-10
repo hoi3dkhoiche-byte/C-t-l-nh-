@@ -13,6 +13,9 @@ class User(db.Model):
 
     password_hash = db.Column(db.String(255), nullable = False)
     coins = db.Column(db.Integer, nullable=False, default=0)
+    tokens = db.Column(db.Integer, nullable=False, default=0, server_default="0")
+    equipped_skin_id = db.Column(db.String(50), nullable=False, default="classic", server_default="classic")
+    owned_skins = db.Column(db.Text, nullable=False, default='["classic"]')
     elo_rating = db.Column(db.Integer, nullable=False, default=1200, index=True)
     wins = db.Column(db.Integer, nullable=False, default=0)
     losses = db.Column(db.Integer, nullable=False, default=0)

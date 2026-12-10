@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import secrets
@@ -12,7 +13,7 @@ from dotenv import load_dotenv
 from flask import Flask, jsonify, request
 from flask_migrate import Migrate
 from flask_socketio import SocketIO, join_room, leave_room, emit
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 from flask_jwt_extended import JWTManager, create_access_token, jwt_required, get_jwt_identity, decode_token
@@ -308,6 +309,36 @@ app.config["SQLALCHEMY_ENGINE_OPTIONS"] = engine_options
 db.init_app(app)
 migrate = Migrate(app, db)
 app.register_blueprint(reset_bp)
+
+
+def ensure_user_inventory_columns():
+    """Đảm bảo bảng users có đủ các cột tokens, equipped_skin_id, owned_skins."""
+    try:
+        with app.app_context():
+            inspector = inspect(db.engine)
+            if "users" not in inspector.get_table_names():
+                return
+            existing = {col["name"] for col in inspector.get_columns("users")}
+            stmts = []
+            if "tokens" not in existing:
+                stmts.append("ALTER TABLE users ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0")
+            if "equipped_skin_id" not in existing:
+                stmts.append("ALTER TABLE users ADD COLUMN equipped_skin_id VARCHAR(50) NOT NULL DEFAULT 'classic'")
+            if "owned_skins" not in existing:
+                if db.engine.url.get_backend_name() == "mysql":
+                    stmts.append("ALTER TABLE users ADD COLUMN owned_skins VARCHAR(1000) NOT NULL DEFAULT '[\"classic\"]'")
+                else:
+                    stmts.append("ALTER TABLE users ADD COLUMN owned_skins TEXT NOT NULL DEFAULT '[\"classic\"]'")
+            for sql in stmts:
+                db.session.execute(text(sql))
+            if stmts:
+                db.session.commit()
+    except SQLAlchemyError as exc:
+        db.session.rollback()
+        app.logger.warning("Không thể tự động bổ sung cột inventory cho users: %s", exc)
+
+
+ensure_user_inventory_columns()
 # Giữ đúng thứ tự xử lý các sự kiện join_room / player_ready / leave_room của từng client
 socketio = SocketIO(app, async_mode="threading", async_handlers=False)
 
@@ -477,18 +508,49 @@ def login(): #API đăng nhập
 
     access_token = create_access_token(identity=str(user.id)) #Tạo token cho mỗi account mới
 
+def get_user_owned_skins(user) -> list[str]:
+    try:
+        raw = json.loads(user.owned_skins or '["classic"]')
+        if isinstance(raw, list):
+            skins = [str(x) for x in raw if x]
+            if "classic" not in skins:
+                skins.insert(0, "classic")
+            return list(dict.fromkeys(skins))
+    except (ValueError, TypeError):
+        pass
+    return ["classic"]
+
+
+def set_user_owned_skins(user, skins: list[str]):
+    normalized = list(dict.fromkeys(["classic"] + [str(s) for s in skins if s]))
+    user.owned_skins = json.dumps(normalized)
+
+
+def serialize_user_profile(user, include_reputation: bool = False) -> dict:
+    owned = get_user_owned_skins(user)
+    equipped = user.equipped_skin_id if user.equipped_skin_id in owned else "classic"
+    data = {
+        "id": user.id,
+        "username": user.username,
+        "email": user.email,
+        "coins": user.coins or 0,
+        "tokens": user.tokens or 0,
+        "equipped_skin_id": equipped,
+        "owned_skins": owned,
+        "elo_rating": user.elo_rating or 1200,
+        "wins": user.wins or 0,
+        "losses": user.losses or 0,
+        "draws": user.draws or 0,
+    }
+    if include_reputation:
+        data["reputation"] = user.reputation
+        data["banned_until"] = user.banned_until.isoformat() if user.banned_until else None
+    return data
+
+
     return jsonify({
         "access_token": access_token,
-        "user": {
-            "id": user.id,
-            "username": user.username,
-            "email": user.email,
-            "coins": user.coins or 0,
-            "elo_rating": user.elo_rating or 1200,
-            "wins": user.wins or 0,
-            "losses": user.losses or 0,
-            "draws": user.draws or 0,
-        },
+        "user": serialize_user_profile(user, include_reputation=True),
     }), 200
 
 @app.get("/api/auth/me")
@@ -501,18 +563,202 @@ def get_current_user():
         return jsonify({"error": "User not found"}), 404
 
     return jsonify({
-        "user": {
-            "id": user.id,
-            "username": user.username,
-            "email": user.email,
-            "coins": user.coins or 0,
-            "elo_rating": user.elo_rating or 1200,
-            "wins": user.wins or 0,
-            "losses": user.losses or 0,
-            "draws": user.draws or 0,
-            "reputation": user.reputation,
-            "banned_until": user.banned_until.isoformat() if user.banned_until else None,
+        "user": serialize_user_profile(user, include_reputation=True)
+    }), 200
+
+
+# =============================================================================
+# PAYMENT & SHOP (COINS, TOKENS, SKIN INVENTORY PER ACCOUNT)
+# =============================================================================
+
+SKIN_CATALOG = {
+    "classic": {"rarity": "Common", "token_cost": 0},
+    "camo_tactical": {"rarity": "Rare", "token_cost": 150},
+    "ironclad_gold": {"rarity": "Epic", "token_cost": 300},
+    "obsidian_neon": {"rarity": "Legendary", "token_cost": 500},
+}
+
+LOOTBOX_CATALOG = {
+    "supply_crate": {
+        "price": 2000,
+        "skin_chance": 20,
+        "weights": [("Rare", 14), ("Epic", 5), ("Legendary", 1)],
+        "min_tokens": 10,
+        "max_tokens": 45,
+    },
+    "tactical_crate": {
+        "price": 5000,
+        "skin_chance": 45,
+        "weights": [("Rare", 22), ("Epic", 17), ("Legendary", 6)],
+        "min_tokens": 40,
+        "max_tokens": 110,
+    },
+    "commander_vault": {
+        "price": 12000,
+        "skin_chance": 80,
+        "weights": [("Rare", 20), ("Epic", 38), ("Legendary", 22)],
+        "min_tokens": 120,
+        "max_tokens": 260,
+    },
+}
+
+DUPLICATE_SKIN_TOKENS = {"Rare": 40, "Epic": 90, "Legendary": 180}
+
+
+@app.post("/api/payment/deposit")
+@jwt_required()
+def deposit_coins():
+    user_id = int(get_jwt_identity())
+    user = db.session.get(User, user_id)
+    if user is None:
+        return jsonify({"error": "Không tìm thấy người dùng"}), 404
+
+    data = request.get_json(silent=True) or {}
+    try:
+        amount = int(data.get("amount", 0))
+    except (TypeError, ValueError):
+        return jsonify({"error": "Số Xu nạp không hợp lệ"}), 400
+
+    if amount <= 0 or amount > 10_000_000:
+        return jsonify({"error": "Số Xu nạp phải từ 1 đến 10,000,000"}), 400
+
+    user.coins = (user.coins or 0) + amount
+    db.session.commit()
+    return jsonify({"success": True, "coins": user.coins}), 200
+
+
+@app.post("/api/shop/open-lootbox")
+@jwt_required()
+def open_lootbox():
+    user_id = int(get_jwt_identity())
+    user = db.session.get(User, user_id)
+    if user is None:
+        return jsonify({"error": "Không tìm thấy người dùng"}), 404
+
+    data = request.get_json(silent=True) or {}
+    box_id = str(data.get("box_id") or "").strip()
+    box = LOOTBOX_CATALOG.get(box_id)
+    if box is None:
+        return jsonify({"error": "Loại hòm không tồn tại"}), 400
+
+    current_coins = user.coins or 0
+    if current_coins < box["price"]:
+        return jsonify({"error": f"Không đủ Xu! Cần {box['price']:,} Xu."}), 400
+
+    user.coins = current_coins - box["price"]
+    owned = get_user_owned_skins(user)
+
+    roll = secrets.randbelow(100)
+    if roll < box["skin_chance"]:
+        total_w = sum(w for _, w in box["weights"])
+        r = secrets.randbelow(total_w)
+        acc = 0
+        chosen_rarity = "Rare"
+        for rarity, w in box["weights"]:
+            acc += w
+            if r < acc:
+                chosen_rarity = rarity
+                break
+
+        pool = [sid for sid, meta in SKIN_CATALOG.items() if meta["rarity"] == chosen_rarity]
+        if not pool:
+            pool = [sid for sid in SKIN_CATALOG if sid != "classic"]
+        picked_id = pool[secrets.randbelow(len(pool))]
+
+        if picked_id in owned:
+            bonus = DUPLICATE_SKIN_TOKENS.get(chosen_rarity, 40)
+            user.tokens = (user.tokens or 0) + bonus
+            reward = {
+                "is_skin": True,
+                "skin_id": picked_id,
+                "is_duplicate": True,
+                "tokens_granted": bonus,
+            }
+        else:
+            owned.append(picked_id)
+            set_user_owned_skins(user, owned)
+            reward = {
+                "is_skin": True,
+                "skin_id": picked_id,
+                "is_duplicate": False,
+                "tokens_granted": 0,
+            }
+    else:
+        span = box["max_tokens"] - box["min_tokens"] + 1
+        granted = box["min_tokens"] + secrets.randbelow(span)
+        user.tokens = (user.tokens or 0) + granted
+        reward = {
+            "is_skin": False,
+            "skin_id": None,
+            "is_duplicate": False,
+            "tokens_granted": granted,
         }
+
+    db.session.commit()
+    return jsonify({
+        "coins": user.coins,
+        "tokens": user.tokens or 0,
+        "owned_skins": get_user_owned_skins(user),
+        "equipped_skin_id": user.equipped_skin_id or "classic",
+        "reward": reward,
+    }), 200
+
+
+@app.post("/api/shop/equip-skin")
+@jwt_required()
+def equip_skin():
+    user_id = int(get_jwt_identity())
+    user = db.session.get(User, user_id)
+    if user is None:
+        return jsonify({"error": "Không tìm thấy người dùng"}), 404
+
+    data = request.get_json(silent=True) or {}
+    skin_id = str(data.get("skin_id") or "").strip()
+    owned = get_user_owned_skins(user)
+    if skin_id not in owned:
+        return jsonify({"error": "Bạn chưa sở hữu skin này"}), 400
+
+    user.equipped_skin_id = skin_id
+    db.session.commit()
+    return jsonify({
+        "equipped_skin_id": user.equipped_skin_id,
+        "owned_skins": owned,
+    }), 200
+
+
+@app.post("/api/shop/buy-skin")
+@jwt_required()
+def buy_skin_with_tokens():
+    user_id = int(get_jwt_identity())
+    user = db.session.get(User, user_id)
+    if user is None:
+        return jsonify({"error": "Không tìm thấy người dùng"}), 404
+
+    data = request.get_json(silent=True) or {}
+    skin_id = str(data.get("skin_id") or "").strip()
+    skin_meta = SKIN_CATALOG.get(skin_id)
+    if skin_meta is None:
+        return jsonify({"error": "Skin không tồn tại"}), 400
+
+    owned = get_user_owned_skins(user)
+    if skin_id in owned:
+        return jsonify({"error": "Bạn đã sở hữu skin này"}), 400
+
+    cost = skin_meta["token_cost"]
+    current_tokens = user.tokens or 0
+    if current_tokens < cost:
+        return jsonify({"error": f"Không đủ Token! Cần {cost} Token."}), 400
+
+    user.tokens = current_tokens - cost
+    owned.append(skin_id)
+    set_user_owned_skins(user, owned)
+    user.equipped_skin_id = skin_id
+    db.session.commit()
+
+    return jsonify({
+        "tokens": user.tokens,
+        "owned_skins": get_user_owned_skins(user),
+        "equipped_skin_id": user.equipped_skin_id,
     }), 200
 
 

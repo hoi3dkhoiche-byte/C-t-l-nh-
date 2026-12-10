@@ -10,15 +10,17 @@
 
   <ItemGroup>
     <PackageReference Include="SocketIOClient" Version="4.0.5" />
-    <Content Include="..\..\cotulenh_board_11x12.png" Link="cotulenh_board_11x12.png"
+    <Content Include="res\cotulenh_board_11x12.png"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\Start-LanClient.ps1" Link="Start-LanClient.ps1"
              CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="lobby_bg.jpg"
+    <Content Include="res\lobby_bg.jpg"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="auth_bg.jpg"
+    <Content Include="res\auth_bg.jpg"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="rooms_bg.jpg"
+    <Content Include="res\rooms_bg.jpg"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="res\lobby_bgm.mp3"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 

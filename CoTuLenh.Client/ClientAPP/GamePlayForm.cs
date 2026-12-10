@@ -81,6 +81,7 @@ public partial class GamePlayForm : BaseForm
 
     private void GamePlayForm_Load(object? sender, EventArgs e)
     {
+        BgmService.Stop();
         var me = SessionService.Instance.CurrentUser;
         if (me != null && !RankProgressionTracker.HasPending)
         {

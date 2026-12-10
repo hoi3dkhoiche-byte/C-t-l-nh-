@@ -282,6 +282,8 @@ public static class BattlefieldTheme
     {
         string[] candidates =
         {
+            Path.Combine(AppContext.BaseDirectory, "res", fileName),
+            Path.Combine(Directory.GetCurrentDirectory(), "res", fileName),
             Path.Combine(AppContext.BaseDirectory, fileName),
             Path.Combine(Directory.GetCurrentDirectory(), fileName)
         };

@@ -6,6 +6,8 @@ public partial class SettingsForm : BaseForm
 {
     private bool _animEnabled;
     private bool _sfxEnabled;
+    private int _bgmVolume;
+    private bool _saved;
     public bool LogoutRequested { get; private set; }
 
     public SettingsForm()
@@ -13,10 +15,13 @@ public partial class SettingsForm : BaseForm
         InitializeComponent();
         _animEnabled = AppSettings.Instance.AnimationsEnabled;
         _sfxEnabled = AppSettings.Instance.SfxEnabled;
+        _bgmVolume = Math.Clamp(AppSettings.Instance.BgmVolume, 0, 100);
 
         this.Load += SettingsForm_Load;
+        this.FormClosed += SettingsForm_FormClosed;
         pnlAnimCard.Paint += CardBorder_Paint;
         pnlSfxCard.Paint += CardBorder_Paint;
+        pnlBgmCard.Paint += CardBorder_Paint;
         pnlStatusCard.Paint += CardBorder_Paint;
     }
 
@@ -24,7 +29,29 @@ public partial class SettingsForm : BaseForm
     {
         string realtime = RealtimeService.Instance.IsConnected ? "Đã kết nối" : "Ngoại tuyến";
         lblServerStatus.Text = $"Máy chủ: {ServerConfig.BaseUrl}   •   Realtime: {realtime}";
+        trkBgmVolume.Value = _bgmVolume;
+        UpdateBgmLabel();
         RefreshToggleButtons();
+    }
+
+    private void SettingsForm_FormClosed(object? sender, FormClosedEventArgs e)
+    {
+        if (!_saved && !LogoutRequested)
+        {
+            BgmService.SetVolume(AppSettings.Instance.BgmVolume);
+        }
+    }
+
+    private void UpdateBgmLabel()
+    {
+        lblBgmValue.Text = _bgmVolume <= 0 ? "TẮT" : $"{_bgmVolume}%";
+    }
+
+    private void trkBgmVolume_Scroll(object? sender, EventArgs e)
+    {
+        _bgmVolume = trkBgmVolume.Value;
+        UpdateBgmLabel();
+        BgmService.SetVolume(_bgmVolume);
     }
 
     private static void CardBorder_Paint(object? sender, PaintEventArgs e)
@@ -85,6 +112,10 @@ public partial class SettingsForm : BaseForm
     {
         _animEnabled = true;
         _sfxEnabled = true;
+        _bgmVolume = 60;
+        trkBgmVolume.Value = _bgmVolume;
+        UpdateBgmLabel();
+        BgmService.SetVolume(_bgmVolume);
         RefreshToggleButtons();
         SfxService.PlayClick();
     }
@@ -104,7 +135,9 @@ public partial class SettingsForm : BaseForm
     {
         AppSettings.Instance.AnimationsEnabled = _animEnabled;
         AppSettings.Instance.SfxEnabled = _sfxEnabled;
+        AppSettings.Instance.BgmVolume = _bgmVolume;
         AppSettings.Instance.Save();
+        _saved = true;
         SfxService.PlayClick();
 
         DialogResult = DialogResult.OK;

@@ -29,6 +29,11 @@ partial class SettingsForm
     private Button btnToggleSfx = null!;
     private Button btnTestSfx = null!;
 
+    private Panel pnlBgmCard = null!;
+    private Label lblBgmTitle = null!;
+    private Label lblBgmValue = null!;
+    private TrackBar trkBgmVolume = null!;
+
     private Panel pnlStatusCard = null!;
     private Label lblServerStatus = null!;
 
@@ -53,6 +58,11 @@ partial class SettingsForm
         btnToggleSfx = new Button();
         btnTestSfx = new Button();
 
+        pnlBgmCard = new Panel();
+        lblBgmTitle = new Label();
+        lblBgmValue = new Label();
+        trkBgmVolume = new TrackBar();
+
         pnlStatusCard = new Panel();
         lblServerStatus = new Label();
 
@@ -63,6 +73,8 @@ partial class SettingsForm
         pnlHeader.SuspendLayout();
         pnlAnimCard.SuspendLayout();
         pnlSfxCard.SuspendLayout();
+        pnlBgmCard.SuspendLayout();
+        ((System.ComponentModel.ISupportInitialize)trkBgmVolume).BeginInit();
         pnlStatusCard.SuspendLayout();
         SuspendLayout();
 
@@ -163,10 +175,43 @@ partial class SettingsForm
         btnToggleSfx.Click += btnToggleSfx_Click;
 
         //
+        // pnlBgmCard
+        //
+        pnlBgmCard.BackColor = Color.FromArgb(30, 34, 38);
+        pnlBgmCard.Location = new Point(24, 322);
+        pnlBgmCard.Size = new Size(472, 90);
+        pnlBgmCard.Controls.Add(lblBgmTitle);
+        pnlBgmCard.Controls.Add(lblBgmValue);
+        pnlBgmCard.Controls.Add(trkBgmVolume);
+
+        lblBgmTitle.Text = "Âm lượng nhạc nền sảnh (BGM)";
+        lblBgmTitle.Font = new Font("Segoe UI", 11F, FontStyle.Bold);
+        lblBgmTitle.ForeColor = Color.White;
+        lblBgmTitle.Location = new Point(18, 12);
+        lblBgmTitle.AutoSize = true;
+
+        lblBgmValue.Text = "60%";
+        lblBgmValue.Font = new Font("Segoe UI", 10.5F, FontStyle.Bold);
+        lblBgmValue.ForeColor = Color.FromArgb(234, 194, 88);
+        lblBgmValue.Location = new Point(380, 13);
+        lblBgmValue.Size = new Size(74, 22);
+        lblBgmValue.TextAlign = ContentAlignment.MiddleRight;
+
+        trkBgmVolume.Minimum = 0;
+        trkBgmVolume.Maximum = 100;
+        trkBgmVolume.TickFrequency = 10;
+        trkBgmVolume.SmallChange = 5;
+        trkBgmVolume.LargeChange = 10;
+        trkBgmVolume.Location = new Point(16, 40);
+        trkBgmVolume.Size = new Size(440, 42);
+        trkBgmVolume.BackColor = Color.FromArgb(30, 34, 38);
+        trkBgmVolume.Scroll += trkBgmVolume_Scroll;
+
+        //
         // pnlStatusCard
         //
         pnlStatusCard.BackColor = Color.FromArgb(24, 27, 30);
-        pnlStatusCard.Location = new Point(24, 324);
+        pnlStatusCard.Location = new Point(24, 424);
         pnlStatusCard.Size = new Size(472, 46);
         pnlStatusCard.Controls.Add(lblServerStatus);
 
@@ -186,7 +231,7 @@ partial class SettingsForm
         btnResetDefault.FlatAppearance.BorderColor = Color.FromArgb(100, 110, 118);
         btnResetDefault.FlatAppearance.BorderSize = 1;
         btnResetDefault.Size = new Size(120, 38);
-        btnResetDefault.Location = new Point(24, 388);
+        btnResetDefault.Location = new Point(24, 486);
         btnResetDefault.Cursor = Cursors.Hand;
         btnResetDefault.Click += btnResetDefault_Click;
 
@@ -198,7 +243,7 @@ partial class SettingsForm
         btnLogout.FlatAppearance.BorderColor = Color.FromArgb(220, 110, 100);
         btnLogout.FlatAppearance.BorderSize = 1;
         btnLogout.Size = new Size(135, 38);
-        btnLogout.Location = new Point(156, 388);
+        btnLogout.Location = new Point(156, 486);
         btnLogout.Cursor = Cursors.Hand;
         btnLogout.Click += btnLogout_Click;
 
@@ -210,14 +255,14 @@ partial class SettingsForm
         btnSaveClose.FlatAppearance.BorderColor = Color.FromArgb(242, 210, 110);
         btnSaveClose.FlatAppearance.BorderSize = 1;
         btnSaveClose.Size = new Size(155, 38);
-        btnSaveClose.Location = new Point(341, 388);
+        btnSaveClose.Location = new Point(341, 486);
         btnSaveClose.Cursor = Cursors.Hand;
         btnSaveClose.Click += btnSaveClose_Click;
 
         //
         // SettingsForm
         //
-        ClientSize = new Size(520, 446);
+        ClientSize = new Size(520, 544);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
@@ -227,6 +272,7 @@ partial class SettingsForm
         Controls.Add(pnlHeader);
         Controls.Add(pnlAnimCard);
         Controls.Add(pnlSfxCard);
+        Controls.Add(pnlBgmCard);
         Controls.Add(pnlStatusCard);
         Controls.Add(btnResetDefault);
         Controls.Add(btnLogout);
@@ -238,6 +284,9 @@ partial class SettingsForm
         pnlAnimCard.PerformLayout();
         pnlSfxCard.ResumeLayout(false);
         pnlSfxCard.PerformLayout();
+        pnlBgmCard.ResumeLayout(false);
+        pnlBgmCard.PerformLayout();
+        ((System.ComponentModel.ISupportInitialize)trkBgmVolume).EndInit();
         pnlStatusCard.ResumeLayout(false);
         ResumeLayout(false);
     }

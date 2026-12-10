@@ -285,21 +285,164 @@ public class GameApiService
 
     public async Task<bool> DepositCoinsAsync(int amount, string method)
     {
+        LastError = null;
         try
         {
             var payload = new { amount, method };
             var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
             using var req = CreateRequest(HttpMethod.Post, "payment/deposit", content);
             using var res = await _client.SendAsync(req);
+            var body = await res.Content.ReadAsStringAsync();
+
             if (res.IsSuccessStatusCode)
             {
-                SessionService.Instance.AddCoins(amount);
+                using var doc = JsonDocument.Parse(body);
+                if (doc.RootElement.TryGetProperty("coins", out var coinsElem))
+                {
+                    SessionService.Instance.UpdateCoins(coinsElem.GetInt32());
+                }
+                else
+                {
+                    SessionService.Instance.AddCoins(amount);
+                }
                 return true;
             }
+
+            LastError = ExtractApiError(body, $"Nạp Xu thất bại (HTTP {(int)res.StatusCode}).");
+        }
+        catch (Exception ex)
+        {
+            LastError = $"Không kết nối được máy chủ: {ex.Message}";
+        }
+
+        return false;
+    }
+
+    public async Task<LootboxReward?> OpenLootboxAsync(string boxId)
+    {
+        LastError = null;
+        try
+        {
+            var payload = new { box_id = boxId };
+            var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+            using var req = CreateRequest(HttpMethod.Post, "shop/open-lootbox", content);
+            using var res = await _client.SendAsync(req);
+            var body = await res.Content.ReadAsStringAsync();
+
+            if (!res.IsSuccessStatusCode)
+            {
+                LastError = ExtractApiError(body, $"Mở hòm thất bại (HTTP {(int)res.StatusCode}).");
+                return null;
+            }
+
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+
+            int coins = root.GetProperty("coins").GetInt32();
+            int tokens = root.GetProperty("tokens").GetInt32();
+            string equipped = root.GetProperty("equipped_skin_id").GetString() ?? PieceSkinCatalog.ClassicId;
+            var owned = root.GetProperty("owned_skins").Deserialize<List<string>>(jsonOptions) ?? new List<string>();
+
+            SessionService.Instance.UpdateCoins(coins);
+            InventoryService.Instance.ApplyServerState(tokens, owned, equipped);
+
+            var rElem = root.GetProperty("reward");
+            bool isSkin = rElem.GetProperty("is_skin").GetBoolean();
+            string? skinId = rElem.TryGetProperty("skin_id", out var sid) && sid.ValueKind == JsonValueKind.String
+                ? sid.GetString()
+                : null;
+            bool isDup = rElem.GetProperty("is_duplicate").GetBoolean();
+            int granted = rElem.GetProperty("tokens_granted").GetInt32();
+
+            return new LootboxReward
+            {
+                IsSkin = isSkin,
+                Skin = !string.IsNullOrEmpty(skinId) ? PieceSkinCatalog.GetById(skinId) : null,
+                IsDuplicate = isDup,
+                TokensGranted = granted
+            };
+        }
+        catch (Exception ex)
+        {
+            LastError = $"Không kết nối được máy chủ: {ex.Message}";
+            return null;
+        }
+    }
+
+    public async Task<bool> EquipSkinAsync(string skinId)
+    {
+        LastError = null;
+        try
+        {
+            var payload = new { skin_id = skinId };
+            var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+            using var req = CreateRequest(HttpMethod.Post, "shop/equip-skin", content);
+            using var res = await _client.SendAsync(req);
+            var body = await res.Content.ReadAsStringAsync();
+
+            if (!res.IsSuccessStatusCode)
+            {
+                LastError = ExtractApiError(body, $"Không thể trang bị skin (HTTP {(int)res.StatusCode}).");
+                return false;
+            }
+
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            string equipped = root.GetProperty("equipped_skin_id").GetString() ?? PieceSkinCatalog.ClassicId;
+            var owned = root.GetProperty("owned_skins").Deserialize<List<string>>(jsonOptions) ?? new List<string>();
+            InventoryService.Instance.ApplyServerState(InventoryService.Instance.Tokens, owned, equipped);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            LastError = $"Không kết nối được máy chủ: {ex.Message}";
+            return false;
+        }
+    }
+
+    public async Task<bool> BuySkinWithTokensAsync(string skinId)
+    {
+        LastError = null;
+        try
+        {
+            var payload = new { skin_id = skinId };
+            var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+            using var req = CreateRequest(HttpMethod.Post, "shop/buy-skin", content);
+            using var res = await _client.SendAsync(req);
+            var body = await res.Content.ReadAsStringAsync();
+
+            if (!res.IsSuccessStatusCode)
+            {
+                LastError = ExtractApiError(body, $"Không thể đổi skin (HTTP {(int)res.StatusCode}).");
+                return false;
+            }
+
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            int tokens = root.GetProperty("tokens").GetInt32();
+            string equipped = root.GetProperty("equipped_skin_id").GetString() ?? PieceSkinCatalog.ClassicId;
+            var owned = root.GetProperty("owned_skins").Deserialize<List<string>>(jsonOptions) ?? new List<string>();
+            InventoryService.Instance.ApplyServerState(tokens, owned, equipped);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            LastError = $"Không kết nối được máy chủ: {ex.Message}";
+            return false;
+        }
+    }
+
+    private static string ExtractApiError(string body, string fallback)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.TryGetProperty("error", out var err) && err.ValueKind == JsonValueKind.String)
+                return err.GetString() ?? fallback;
+            if (doc.RootElement.TryGetProperty("message", out var msg) && msg.ValueKind == JsonValueKind.String)
+                return msg.GetString() ?? fallback;
         }
         catch { }
-
-        SessionService.Instance.AddCoins(amount);
-        return true;
+        return fallback;
     }
 }

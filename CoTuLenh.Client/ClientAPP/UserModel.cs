@@ -9,6 +9,15 @@ public class UserModel
     public string Email { get; set; } = "";
     public int Coins { get; set; } = 0;
 
+    [JsonPropertyName("tokens")]
+    public int Tokens { get; set; } = 0;
+
+    [JsonPropertyName("equipped_skin_id")]
+    public string EquippedSkinId { get; set; } = "classic";
+
+    [JsonPropertyName("owned_skins")]
+    public List<string> OwnedSkins { get; set; } = new() { "classic" };
+
     [JsonPropertyName("elo_rating")]
     public int EloRating { get; set; } = 1200;
 

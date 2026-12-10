@@ -85,10 +85,8 @@ public static class PieceSkinCatalog
 
 public sealed class InventoryService
 {
-    private static readonly Lazy<InventoryService> _instance = new(() => Load());
+    private static readonly Lazy<InventoryService> _instance = new(() => new InventoryService());
     public static InventoryService Instance => _instance.Value;
-
-    private static readonly string InventoryPath = Path.Combine(AppContext.BaseDirectory, "inventory.json");
 
     public int Tokens { get; private set; }
     public string EquippedSkinId { get; private set; } = PieceSkinCatalog.ClassicId;
@@ -96,92 +94,71 @@ public sealed class InventoryService
 
     public event Action? OnInventoryChanged;
 
-    private sealed class InventoryDto
-    {
-        public int Tokens { get; set; }
-        public string EquippedSkinId { get; set; } = PieceSkinCatalog.ClassicId;
-        public List<string> OwnedSkinIds { get; set; } = new() { PieceSkinCatalog.ClassicId };
-    }
-
-    private static InventoryService Load()
-    {
-        var inv = new InventoryService();
-        try
-        {
-            if (File.Exists(InventoryPath))
-            {
-                string json = File.ReadAllText(InventoryPath);
-                var dto = JsonSerializer.Deserialize<InventoryDto>(json);
-                if (dto != null)
-                {
-                    inv.Tokens = Math.Max(0, dto.Tokens);
-                    inv.OwnedSkinIds = new HashSet<string>(dto.OwnedSkinIds ?? new List<string>());
-                    inv.OwnedSkinIds.Add(PieceSkinCatalog.ClassicId);
-                    inv.EquippedSkinId = inv.OwnedSkinIds.Contains(dto.EquippedSkinId)
-                        ? dto.EquippedSkinId
-                        : PieceSkinCatalog.ClassicId;
-                }
-            }
-        }
-        catch
-        {
-            // Fallback to default inventory
-        }
-        return inv;
-    }
+    private InventoryService() { }
 
     public bool IsOwned(string skinId) => OwnedSkinIds.Contains(skinId);
+
+    public void SyncFromUser(UserModel? user)
+    {
+        if (user == null)
+        {
+            Tokens = 0;
+            OwnedSkinIds = new HashSet<string> { PieceSkinCatalog.ClassicId };
+            EquippedSkinId = PieceSkinCatalog.ClassicId;
+        }
+        else
+        {
+            Tokens = Math.Max(0, user.Tokens);
+            OwnedSkinIds = new HashSet<string>(user.OwnedSkins ?? new List<string>());
+            OwnedSkinIds.Add(PieceSkinCatalog.ClassicId);
+            EquippedSkinId = OwnedSkinIds.Contains(user.EquippedSkinId)
+                ? user.EquippedSkinId
+                : PieceSkinCatalog.ClassicId;
+        }
+        OnInventoryChanged?.Invoke();
+    }
+
+    public void ApplyServerState(int tokens, IEnumerable<string>? ownedSkins, string? equippedSkinId)
+    {
+        Tokens = Math.Max(0, tokens);
+        OwnedSkinIds = new HashSet<string>(ownedSkins ?? Array.Empty<string>());
+        OwnedSkinIds.Add(PieceSkinCatalog.ClassicId);
+        EquippedSkinId = !string.IsNullOrWhiteSpace(equippedSkinId) && OwnedSkinIds.Contains(equippedSkinId)
+            ? equippedSkinId
+            : PieceSkinCatalog.ClassicId;
+
+        var user = SessionService.Instance.CurrentUser;
+        if (user != null)
+        {
+            user.Tokens = Tokens;
+            user.OwnedSkins = OwnedSkinIds.ToList();
+            user.EquippedSkinId = EquippedSkinId;
+        }
+
+        OnInventoryChanged?.Invoke();
+    }
 
     public void EquipSkin(string skinId)
     {
         if (!OwnedSkinIds.Contains(skinId)) return;
         EquippedSkinId = skinId;
-        Save();
+        if (SessionService.Instance.CurrentUser != null)
+        {
+            SessionService.Instance.CurrentUser.EquippedSkinId = skinId;
+        }
+        OnInventoryChanged?.Invoke();
     }
 
     public void UnlockSkin(string skinId)
     {
         OwnedSkinIds.Add(skinId);
-        Save();
+        OnInventoryChanged?.Invoke();
     }
 
     public void AddTokens(int amount)
     {
         if (amount <= 0) return;
         Tokens += amount;
-        Save();
-    }
-
-    public bool TryBuySkinWithTokens(string skinId)
-    {
-        var skin = PieceSkinCatalog.GetById(skinId);
-        if (OwnedSkinIds.Contains(skin.Id) || Tokens < skin.TokenCost)
-            return false;
-
-        Tokens -= skin.TokenCost;
-        OwnedSkinIds.Add(skin.Id);
-        EquippedSkinId = skin.Id;
-        Save();
-        return true;
-    }
-
-    public void Save()
-    {
-        try
-        {
-            var dto = new InventoryDto
-            {
-                Tokens = Tokens,
-                EquippedSkinId = EquippedSkinId,
-                OwnedSkinIds = OwnedSkinIds.ToList()
-            };
-            string json = JsonSerializer.Serialize(dto, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(InventoryPath, json);
-        }
-        catch
-        {
-            // Ignore write errors
-        }
         OnInventoryChanged?.Invoke();
     }
 }
