@@ -75,7 +75,7 @@ public static class BattlefieldTheme
                         pnl.BorderStyle = BorderStyle.None;
                         WireSteelBorderPaint(pnl);
                     }
-                    if (pnl.BackColor != Color.Transparent)
+                    if (pnl.BackColor != Color.Transparent && pnl.BackColor.A == 255)
                     {
                         pnl.BackColor = BgPanel;
                     }

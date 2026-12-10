@@ -287,13 +287,13 @@ public class PieceView
     /// <summary>
     /// Vẽ quân cờ thu nhỏ (giữ nguyên tỉ lệ logo vector sắc nét)
     /// </summary>
-    public void DrawScaled(Graphics g, Rectangle targetRect)
+    public void DrawScaled(Graphics g, Rectangle targetRect, string? skinId = null)
     {
         var state = g.Save();
         const float baseSize = 40f;
         g.TranslateTransform(targetRect.X, targetRect.Y);
         g.ScaleTransform(targetRect.Width / baseSize, targetRect.Height / baseSize);
-        Draw(g, new Rectangle(0, 0, (int)baseSize, (int)baseSize));
+        DrawWithSkin(g, new Rectangle(0, 0, (int)baseSize, (int)baseSize), skinId ?? InventoryService.Instance.EquippedSkinId);
         g.Restore(state);
     }
 

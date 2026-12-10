@@ -6,6 +6,7 @@ public partial class SettingsForm : BaseForm
 {
     private bool _animEnabled;
     private bool _sfxEnabled;
+    public bool LogoutRequested { get; private set; }
 
     public SettingsForm()
     {
@@ -86,6 +87,17 @@ public partial class SettingsForm : BaseForm
         _sfxEnabled = true;
         RefreshToggleButtons();
         SfxService.PlayClick();
+    }
+
+    private void btnLogout_Click(object? sender, EventArgs e)
+    {
+        SfxService.PlayClick();
+        if (Confirm("Bạn có chắc chắn muốn đăng xuất?"))
+        {
+            LogoutRequested = true;
+            DialogResult = DialogResult.Abort;
+            Close();
+        }
     }
 
     private void btnSaveClose_Click(object? sender, EventArgs e)

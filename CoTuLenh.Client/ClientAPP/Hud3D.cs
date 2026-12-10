@@ -70,6 +70,7 @@ public class Hud3DWidget
     public Hud3DShape Shape { get; set; } = Hud3DShape.Box;
     public bool IsFlat { get; set; }
     public bool IsInteractive { get; set; } = true;
+    public bool KeepFillOnHover { get; set; } = false;
 
     // Flat mode uses Center; 3D tilted mode uses PlanePivot + (LocalX, LocalY) on a shared plane
     public Vec3 Center { get; set; }
@@ -247,9 +248,9 @@ public class Hud3DWidget
         PointF[] poly =
         {
             cam.Project(TransformOnSharedPlane(-halfW, -halfH, layoutScale)),
-            cam.Project(TransformOnSharedPlane( halfW, -halfH, layoutScale)),
-            cam.Project(TransformOnSharedPlane( halfW,  halfH, layoutScale)),
-            cam.Project(TransformOnSharedPlane(-halfW,  halfH, layoutScale)),
+            cam.Project(TransformOnSharedPlane(halfW, -halfH, layoutScale)),
+            cam.Project(TransformOnSharedPlane(halfW, halfH, layoutScale)),
+            cam.Project(TransformOnSharedPlane(-halfW, halfH, layoutScale)),
         };
 
         ProjectedFrontPoly = poly;
@@ -282,9 +283,9 @@ public class Hud3DWidget
         if (CustomFrontDraw != null)
         {
             PointF tl = cam.Project(TransformOnSharedPlane(-halfW, -halfH, layoutScale));
-            PointF tr = cam.Project(TransformOnSharedPlane( halfW, -halfH, layoutScale));
-            PointF br = cam.Project(TransformOnSharedPlane( halfW,  halfH, layoutScale));
-            PointF bl = cam.Project(TransformOnSharedPlane(-halfW,  halfH, layoutScale));
+            PointF tr = cam.Project(TransformOnSharedPlane(halfW, -halfH, layoutScale));
+            PointF br = cam.Project(TransformOnSharedPlane(halfW, halfH, layoutScale));
+            PointF bl = cam.Project(TransformOnSharedPlane(-halfW, halfH, layoutScale));
             DrawFrontContentWithHomography(g, tl, tr, br, bl);
         }
     }
@@ -308,8 +309,8 @@ public class Hud3DWidget
         RectangleF bounds = GetBounds(poly);
         if (bounds.Width < 1 || bounds.Height < 1) return;
 
-        Color top = BlendColor(FillColorTop, GlowColor, HoverProgress * 0.28f);
-        Color bot = BlendColor(FillColorBottom, GlowColor, HoverProgress * 0.16f);
+        Color top = KeepFillOnHover ? FillColorTop : BlendColor(FillColorTop, GlowColor, HoverProgress * 0.28f);
+        Color bot = KeepFillOnHover ? FillColorBottom : BlendColor(FillColorBottom, GlowColor, HoverProgress * 0.16f);
 
         if (PressProgress > 0.01f)
         {
@@ -535,7 +536,7 @@ public class Hud3DWidget
                 float w11 = fx * fy;
 
                 int di = dstRowOffset + x * 4;
-                dstPixels[di]     = (byte)(srcPixels[i00]     * w00 + srcPixels[i10]     * w10 + srcPixels[i01]     * w01 + srcPixels[i11]     * w11);
+                dstPixels[di] = (byte)(srcPixels[i00] * w00 + srcPixels[i10] * w10 + srcPixels[i01] * w01 + srcPixels[i11] * w11);
                 dstPixels[di + 1] = (byte)(srcPixels[i00 + 1] * w00 + srcPixels[i10 + 1] * w10 + srcPixels[i01 + 1] * w01 + srcPixels[i11 + 1] * w11);
                 dstPixels[di + 2] = (byte)(srcPixels[i00 + 2] * w00 + srcPixels[i10 + 2] * w10 + srcPixels[i01 + 2] * w01 + srcPixels[i11 + 2] * w11);
                 dstPixels[di + 3] = (byte)(srcPixels[i00 + 3] * w00 + srcPixels[i10 + 3] * w10 + srcPixels[i01 + 3] * w01 + srcPixels[i11 + 3] * w11);

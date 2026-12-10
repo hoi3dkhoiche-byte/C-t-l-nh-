@@ -833,6 +833,7 @@ JOIN_COOLDOWN = 60
 pending_joins = {}   # room_code -> yêu cầu vào phòng đang chờ chủ phòng duyệt
 join_cooldowns = {}  # (room_code, user_id) -> thời điểm được xin vào lại
 quick_match_queue = []  # [{"sid": ..., "user_id": ..., "username": ...}]
+room_skins = {}  # room_code -> {"red": skin_id, "blue": skin_id}
 
 
 def game_snapshot(state):
@@ -949,6 +950,7 @@ def handle_join_room(data):
         return
 
     room_code = str((data or {}).get("room_code") or "").strip()
+    skin_id = str((data or {}).get("skin_id") or "classic").strip() or "classic"
     if user_rooms.get(request.sid) not in (None, room_code):
         emit("error", {"code": "ALREADY_IN_ROOM", "message": "Bạn đang ở phòng khác"})
         return
@@ -978,6 +980,10 @@ def handle_join_room(data):
             players["blue"] = user_id
             color = "blue"
         snapshot = dict(players)
+        skins = room_skins.setdefault(room_code, {"red": "classic", "blue": "classic"})
+        if color in ("red", "blue"):
+            skins[color] = skin_id
+        skins_snapshot = dict(skins)
         state = room_states.get(room_code)
         reconnected = bool(state) and state.get("waiting_reconnect", {}).pop(user_id, None) is not None
         game = game_snapshot(state)
@@ -1014,6 +1020,7 @@ def handle_join_room(data):
             "players": snapshot,
             "your_color": color,
             "player_names": player_names(snapshot),
+            "player_skins": skins_snapshot,
             "ready_user_ids": ready_users,
             "game": game,
         },
@@ -1023,7 +1030,7 @@ def handle_join_room(data):
     else:
         emit(
             "player_joined",
-            {"user_id": user_id, "color": color, "username": user.username},
+            {"user_id": user_id, "color": color, "username": user.username, "skin_id": skin_id},
             to=room_code,
             include_self=False,
         )
@@ -1125,6 +1132,7 @@ def remove_from_room(sid, user_id, forfeit=False, room_code=None, reason="oppone
         snapshot = dict(players)
         if players["red"] == user_id:
             active_rooms.pop(room_code, None)
+            room_skins.pop(room_code, None)
             closed = True
             others = [s for s, rc in user_rooms.items() if rc == room_code]
             for s in others:
@@ -1265,6 +1273,7 @@ def handle_player_ready(data=None):
                 "turn_seconds": TURN_SECONDS,
                 "board": board,
                 "player_names": player_names(snapshot),
+                "player_skins": dict(room_skins.get(room_code, {"red": "classic", "blue": "classic"})),
             },
             to=room_code,
         )

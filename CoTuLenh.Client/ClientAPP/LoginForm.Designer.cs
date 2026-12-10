@@ -36,26 +36,20 @@ partial class LoginForm
         SuspendLayout();
 
         //
-        // lblTitle
+        // lblTitle (hidden; custom floating title is painted directly on background)
         //
-        lblTitle.BackColor = Color.FromArgb(16, 19, 22);
-        lblTitle.Dock = DockStyle.Top;
-        lblTitle.Font = new Font("Segoe UI", 16F, FontStyle.Bold);
-        lblTitle.ForeColor = Color.FromArgb(234, 194, 88);
-        lblTitle.Location = new Point(0, 0);
+        lblTitle.Visible = false;
         lblTitle.Name = "lblTitle";
-        lblTitle.Size = new Size(760, 68);
-        lblTitle.TabIndex = 8;
-        lblTitle.Text = "CỜ TƯ LỆNH ONLINE — ĐĂNG NHẬP HỆ THỐNG";
-        lblTitle.TextAlign = ContentAlignment.MiddleCenter;
-        lblTitle.Click += lblTitle_Click;
+        lblTitle.Size = new Size(10, 10);
+        lblTitle.Location = new Point(0, 0);
+        lblTitle.Text = "CỜ TƯ LỆNH";
 
         //
         // pnlCard
         //
-        pnlCard.BackColor = Color.FromArgb(30, 34, 38);
+        pnlCard.BackColor = Color.FromArgb(195, 24, 28, 32);
         pnlCard.BorderStyle = BorderStyle.FixedSingle;
-        pnlCard.Location = new Point(120, 100);
+        pnlCard.Location = new Point(120, 118);
         pnlCard.Name = "pnlCard";
         pnlCard.Size = new Size(520, 330);
         pnlCard.Controls.Add(lblServerUrl);
@@ -215,7 +209,7 @@ partial class LoginForm
         //
         AutoScaleDimensions = new SizeF(7F, 15F);
         AutoScaleMode = AutoScaleMode.Font;
-        ClientSize = new Size(760, 468);
+        ClientSize = new Size(760, 480);
         Controls.Add(pnlCard);
         Controls.Add(lblTitle);
         FormBorderStyle = FormBorderStyle.FixedSingle;

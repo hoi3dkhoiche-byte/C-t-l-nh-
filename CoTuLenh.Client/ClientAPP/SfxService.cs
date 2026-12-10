@@ -14,10 +14,12 @@ public static class SfxService
     private static readonly byte[] _clickWav = BuildToneWav(frequency: 760f, durationMs: 42, volume: 0.28f, decay: 18f);
     private static readonly byte[] _moveWav = BuildToneWav(frequency: 195f, durationMs: 85, volume: 0.35f, decay: 12f);
     private static readonly byte[] _captureWav = BuildImpactWav(durationMs: 180, volume: 0.45f);
+    private static readonly byte[] _rankUpWav = BuildRankUpFanfareWav();
 
     private static readonly GCHandle _clickHandle = GCHandle.Alloc(_clickWav, GCHandleType.Pinned);
     private static readonly GCHandle _moveHandle = GCHandle.Alloc(_moveWav, GCHandleType.Pinned);
     private static readonly GCHandle _captureHandle = GCHandle.Alloc(_captureWav, GCHandleType.Pinned);
+    private static readonly GCHandle _rankUpHandle = GCHandle.Alloc(_rankUpWav, GCHandleType.Pinned);
 
     public static void PlayClick()
     {
@@ -35,6 +37,12 @@ public static class SfxService
     {
         if (!AppSettings.Instance.SfxEnabled) return;
         PlayPinned(_captureHandle);
+    }
+
+    public static void PlayRankUp()
+    {
+        if (!AppSettings.Instance.SfxEnabled) return;
+        PlayPinned(_rankUpHandle);
     }
 
     private static void PlayPinned(GCHandle handle)
@@ -75,6 +83,29 @@ public static class SfxService
             float noise = ((seed >> 16) / 32768f) - 1f;
             float thump = MathF.Sin(2f * MathF.PI * (120f - t * 260f) * t);
             return (thump * 0.65f + noise * 0.35f) * env * volume;
+        });
+    }
+
+    private static byte[] BuildRankUpFanfareWav()
+    {
+        const int sampleRate = 22050;
+        const int durationMs = 780;
+        int sampleCount = sampleRate * durationMs / 1000;
+        // Ascending heroic chord arpeggio: C5 -> E5 -> G5 -> C6
+        float[] notes = { 523.25f, 659.25f, 783.99f, 1046.50f };
+        return WriteWavHeaderAndSamples(sampleRate, sampleCount, i =>
+        {
+            float t = (float)i / sampleRate;
+            float sum = 0f;
+            for (int n = 0; n < notes.Length; n++)
+            {
+                float start = n * 0.11f;
+                if (t < start) continue;
+                float lt = t - start;
+                float env = MathF.Exp(-lt * 4.5f) * MathF.Min(1f, lt * 60f);
+                sum += (MathF.Sin(2f * MathF.PI * notes[n] * lt) + 0.3f * MathF.Sin(4f * MathF.PI * notes[n] * lt)) * env;
+            }
+            return sum * 0.18f;
         });
     }
 

@@ -1,10 +1,12 @@
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
 using System.Text.Json;
 
 namespace ClientAPP;
 
 public partial class LoginForm : BaseForm
 {
-    private readonly string rememberFilePath = "remember.json";
+    private static readonly string rememberFilePath = Path.Combine(AppContext.BaseDirectory, "remember.json");
     private Image? _bgImage;
 
     public LoginForm()
@@ -12,7 +14,7 @@ public partial class LoginForm : BaseForm
         InitializeComponent();
         DoubleBuffered = true;
         _bgImage = BattlefieldTheme.LoadBackgroundImage("auth_bg.jpg");
-        pnlCard.BackColor = Color.FromArgb(215, 22, 26, 30);
+        pnlCard.BackColor = Color.FromArgb(195, 24, 28, 32);
         this.FormClosed += (_, _) =>
         {
             _bgImage?.Dispose();
@@ -20,34 +22,127 @@ public partial class LoginForm : BaseForm
         };
     }
 
-    protected override void OnPaintBackground(PaintEventArgs e)
+    public static void ClearRememberedSession()
     {
-        BattlefieldTheme.DrawCoverBackground(e.Graphics, ClientRectangle, _bgImage, 135);
+        try
+        {
+            if (File.Exists(rememberFilePath)) File.Delete(rememberFilePath);
+            if (File.Exists("remember.json")) File.Delete("remember.json");
+        }
+        catch { }
     }
 
-    // 1. Tự động đọc địa chỉ Server LAN và tài khoản đã ghi nhớ khi form vừa mở lên
-    private void Form1_Load(object sender, EventArgs e)
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        BattlefieldTheme.DrawCoverBackground(e.Graphics, ClientRectangle, _bgImage, 130);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+
+        float cx = ClientSize.Width * 0.5f;
+        string title = "CỜ TƯ LỆNH";
+
+        using var titleFont = new Font("Segoe UI", 32F, FontStyle.Bold);
+        using var subFont = new Font("Segoe UI", 9.5F, FontStyle.Bold);
+        var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+
+        var titleRect = new RectangleF(0, 16, ClientSize.Width, 62);
+
+        // Tactical gold wing lines flanking the title
+        using (var wingPen = new Pen(Color.FromArgb(190, 234, 194, 88), 2f))
+        {
+            g.DrawLine(wingPen, cx - 260, 48, cx - 165, 48);
+            g.DrawLine(wingPen, cx + 165, 48, cx + 260, 48);
+        }
+
+        // 3D drop shadow + dark metallic outline + brass-gold gradient fill
+        using (var shadowPath = new GraphicsPath())
+        {
+            shadowPath.AddString(title, titleFont.FontFamily, (int)FontStyle.Bold, 42f, new RectangleF(titleRect.X + 3, titleRect.Y + 4, titleRect.Width, titleRect.Height), sf);
+            using var shadowBrush = new SolidBrush(Color.FromArgb(195, 8, 10, 12));
+            g.FillPath(shadowBrush, shadowPath);
+        }
+
+        using (var path = new GraphicsPath())
+        {
+            path.AddString(title, titleFont.FontFamily, (int)FontStyle.Bold, 42f, titleRect, sf);
+            using var outlinePen = new Pen(Color.FromArgb(230, 28, 20, 8), 5f) { LineJoin = LineJoin.Round };
+            g.DrawPath(outlinePen, path);
+
+            using var goldGrad = new LinearGradientBrush(
+                new RectangleF(0, 20, ClientSize.Width, 54),
+                Color.FromArgb(255, 238, 152),
+                Color.FromArgb(204, 146, 36),
+                LinearGradientMode.Vertical);
+            g.FillPath(goldGrad, path);
+        }
+
+        using var subBrush = new SolidBrush(Color.FromArgb(225, 224, 212, 178));
+        g.DrawString("CHIẾN TRƯỜNG CHỈ HUY TRỰC TUYẾN", subFont, subBrush, new RectangleF(0, 80, ClientSize.Width, 22), sf);
+    }
+
+    // 1. Tự động đọc phiên đăng nhập đã ghi nhớ và đăng nhập thẳng nếu Token còn hiệu lực
+    private async void Form1_Load(object sender, EventArgs e)
     {
         txtServerUrl.Text = ServerConfig.BaseUrl;
 
         try
         {
-            if (File.Exists(rememberFilePath))
+            string? path = File.Exists(rememberFilePath) ? rememberFilePath : (File.Exists("remember.json") ? "remember.json" : null);
+            if (path != null)
             {
-                string json = File.ReadAllText(rememberFilePath);
+                string json = File.ReadAllText(path);
                 var data = JsonSerializer.Deserialize<RememberData>(json);
 
                 if (data != null && data.IsRemember)
                 {
-                    txtUsername.Text = data.Username;
-                    txtPassword.Text = data.Password;
-                    chkRememberMe.Checked = true;
+                    if (!string.IsNullOrWhiteSpace(data.ServerUrl))
+                    {
+                        ServerConfig.TrySetBaseUrl(data.ServerUrl, out _);
+                        txtServerUrl.Text = ServerConfig.BaseUrl;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(data.Token))
+                    {
+                        btnLogin.Enabled = false;
+                        btnLogin.Text = "Đang tự động đăng nhập...";
+                        var verifiedUser = await AuthService.GetMeAsync(data.Token);
+                        if (verifiedUser != null)
+                        {
+                            SessionService.Instance.SetCurrentUser(verifiedUser, data.Token);
+                            GameApiService.Instance.CacheUser(verifiedUser.Id, verifiedUser.Username);
+                            await RealtimeService.Instance.ConnectAsync(forceReconnect: true);
+
+                            var lobby = new LobbyForm();
+                            lobby.Show();
+                            this.Hide();
+                            return;
+                        }
+
+                        ClearRememberedSession();
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(data.Username))
+                    {
+                        txtUsername.Text = data.Username;
+                        chkRememberMe.Checked = true;
+                    }
                 }
             }
         }
         catch
         {
             // Bỏ qua nếu file hỏng
+        }
+        finally
+        {
+            btnLogin.Enabled = true;
+            btnLogin.Text = "Đăng nhập";
         }
     }
 
@@ -97,21 +192,22 @@ public partial class LoginForm : BaseForm
 
             if (result.Success)
             {
-                // === XỬ LÝ GHI NHỚ ĐĂNG NHẬP ===
-                if (chkRememberMe.Checked)
+                // === XỬ LÝ GHI NHỚ ĐĂNG NHẬP HOÀN CHỈNH (LƯU JWT TOKEN + SERVER) ===
+                if (chkRememberMe.Checked && !string.IsNullOrWhiteSpace(result.Token))
                 {
                     var data = new RememberData
                     {
                         Username = username,
-                        Password = password,
+                        Token = result.Token,
+                        ServerUrl = ServerConfig.BaseUrl,
                         IsRemember = true
                     };
                     string json = JsonSerializer.Serialize(data);
                     File.WriteAllText(rememberFilePath, json);
                 }
-                else if (File.Exists(rememberFilePath))
+                else
                 {
-                    File.Delete(rememberFilePath);
+                    ClearRememberedSession();
                 }
 
                 var currentUser = result.User ?? new UserModel
@@ -189,6 +285,7 @@ public partial class LoginForm : BaseForm
 public class RememberData
 {
     public string Username { get; set; } = "";
-    public string Password { get; set; } = "";
+    public string? Token { get; set; }
+    public string? ServerUrl { get; set; }
     public bool IsRemember { get; set; }
 }

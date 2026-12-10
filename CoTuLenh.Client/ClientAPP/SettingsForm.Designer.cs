@@ -33,6 +33,7 @@ partial class SettingsForm
     private Label lblServerStatus = null!;
 
     private Button btnResetDefault = null!;
+    private Button btnLogout = null!;
     private Button btnSaveClose = null!;
 
     private void InitializeComponent()
@@ -56,6 +57,7 @@ partial class SettingsForm
         lblServerStatus = new Label();
 
         btnResetDefault = new Button();
+        btnLogout = new Button();
         btnSaveClose = new Button();
 
         pnlHeader.SuspendLayout();
@@ -183,10 +185,22 @@ partial class SettingsForm
         btnResetDefault.FlatStyle = FlatStyle.Flat;
         btnResetDefault.FlatAppearance.BorderColor = Color.FromArgb(100, 110, 118);
         btnResetDefault.FlatAppearance.BorderSize = 1;
-        btnResetDefault.Size = new Size(125, 38);
+        btnResetDefault.Size = new Size(120, 38);
         btnResetDefault.Location = new Point(24, 388);
         btnResetDefault.Cursor = Cursors.Hand;
         btnResetDefault.Click += btnResetDefault_Click;
+
+        btnLogout.Text = "Đăng xuất";
+        btnLogout.Font = new Font("Segoe UI", 9.5F, FontStyle.Bold);
+        btnLogout.BackColor = Color.FromArgb(168, 52, 46);
+        btnLogout.ForeColor = Color.White;
+        btnLogout.FlatStyle = FlatStyle.Flat;
+        btnLogout.FlatAppearance.BorderColor = Color.FromArgb(220, 110, 100);
+        btnLogout.FlatAppearance.BorderSize = 1;
+        btnLogout.Size = new Size(135, 38);
+        btnLogout.Location = new Point(156, 388);
+        btnLogout.Cursor = Cursors.Hand;
+        btnLogout.Click += btnLogout_Click;
 
         btnSaveClose.Text = "Lưu & Đóng";
         btnSaveClose.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
@@ -215,6 +229,7 @@ partial class SettingsForm
         Controls.Add(pnlSfxCard);
         Controls.Add(pnlStatusCard);
         Controls.Add(btnResetDefault);
+        Controls.Add(btnLogout);
         Controls.Add(btnSaveClose);
 
         pnlHeader.ResumeLayout(false);

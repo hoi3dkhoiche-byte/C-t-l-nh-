@@ -214,6 +214,16 @@ public partial class BoardControl : UserControl
     [System.ComponentModel.Browsable(false)]
     public bool IsAnimating => isAnimatingExplosion;
 
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    [System.ComponentModel.Browsable(false)]
+    public string RedSkinId { get; set; } = PieceSkinCatalog.ClassicId;
+
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    [System.ComponentModel.Browsable(false)]
+    public string BlueSkinId { get; set; } = PieceSkinCatalog.ClassicId;
+
+    private string GetSkinForSide(string side) => side == "blue" ? BlueSkinId : RedSkinId;
+
     public BoardControl()
     {
         this.DoubleBuffered = true;
@@ -1606,7 +1616,7 @@ public partial class BoardControl : UserControl
             pic.Paint += (s, e) =>
             {
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                pieceCapture.DrawScaled(e.Graphics, new Rectangle(0, 0, 34, 34));
+                pieceCapture.DrawScaled(e.Graphics, new Rectangle(0, 0, 34, 34), GetSkinForSide(pieceCapture.Side));
             };
 
             string heroTag = p.IsHero ? " [Anh hùng]" : "";
@@ -3041,7 +3051,7 @@ public partial class BoardControl : UserControl
             var rect = GetPieceRect(group.Key.X, group.Key.Y);
             if (list.Count == 1)
             {
-                list[0].Draw(g, rect);
+                list[0].DrawWithSkin(g, rect, GetSkinForSide(list[0].Side));
             }
             else
             {
@@ -3054,7 +3064,7 @@ public partial class BoardControl : UserControl
                     g.DrawEllipse(stackUnderPen, rect.X - 2, rect.Y - 2, rect.Width + 4, rect.Height + 4);
                 }
 
-                mainPiece.Draw(g, rect);
+                mainPiece.DrawWithSkin(g, rect, GetSkinForSide(mainPiece.Side));
 
                 // Vẽ icon thu nhỏ cho từng quân ở trên quân chở để người chơi click chọn trực tiếp
                 var passengers = list.Where(p => p != mainPiece).ToList();
@@ -3075,7 +3085,7 @@ public partial class BoardControl : UserControl
                         g.DrawEllipse(selPen, miniRect.X - 2, miniRect.Y - 2, miniRect.Width + 4, miniRect.Height + 4);
                     }
 
-                    passenger.DrawScaled(g, miniRect);
+                    passenger.DrawScaled(g, miniRect, GetSkinForSide(passenger.Side));
                     stackMiniIconHitboxes.Add((miniRect, passenger));
                 }
             }
@@ -3343,7 +3353,7 @@ public partial class BoardControl : UserControl
 
             int size = (int)(Math.Min(cellWidth, cellHeight) * 0.86);
             var rect = new Rectangle((int)curX - size / 2, (int)curY - size / 2, size, size);
-            plane.Draw(g, rect);
+            plane.DrawWithSkin(g, rect, GetSkinForSide(plane.Side));
         }
 
         // 0.28 -> 1.0: Vụ nổ cảm tử 2D tại mục tiêu

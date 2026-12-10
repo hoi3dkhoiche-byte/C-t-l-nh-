@@ -42,11 +42,12 @@ public partial class LeaderboardForm : BaseForm
         dgvLeaderboard.Columns.Clear();
         dgvLeaderboard.Columns.Add("Rank", "Hạng");
         dgvLeaderboard.Columns.Add("Username", "Kỳ thủ");
+        dgvLeaderboard.Columns.Add("Tier", "Quân hàm");
         dgvLeaderboard.Columns.Add("Elo", "Điểm ELO");
         dgvLeaderboard.Columns.Add("Wins", "Trận thắng");
         dgvLeaderboard.Columns.Add("WinRate", "Tỉ lệ thắng");
 
-        dgvLeaderboard.Columns[0].Width = 70;
+        dgvLeaderboard.Columns[0].Width = 65;
     }
 
     private async Task LoadDataAsync()
@@ -71,14 +72,20 @@ public partial class LeaderboardForm : BaseForm
             users = users.OrderByDescending(u => u.Wins).ToList();
         }
 
+        var elitesByElo = users.Where(u => u.EloRating >= 1451).OrderByDescending(u => u.EloRating).ToList();
+
         int rank = 1;
         foreach (var u in users)
         {
             string rankStr = rank <= 3 ? $"#{rank}" : $" {rank}";
+            int eliteIdx = elitesByElo.FindIndex(x => x.Id == u.Id && x.Username == u.Username);
+            int? elitePos = (eliteIdx >= 0 && eliteIdx < 10) ? eliteIdx + 1 : null;
+            var rankInfo = RankSystem.Resolve(u.EloRating, elitePos);
 
             int rowIdx = dgvLeaderboard.Rows.Add(
                 rankStr,
                 u.Username,
+                rankInfo.DisplayName,
                 u.EloRating,
                 $"{u.Wins} trận",
                 $"{u.WinRate}%"

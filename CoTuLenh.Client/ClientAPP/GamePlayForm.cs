@@ -31,7 +31,9 @@ public partial class GamePlayForm : BaseForm
         int turnSeconds = 45,
         int initialMoveCount = 1,
         int? initialTurnRemainingSeconds = null,
-        long initialRevision = -1)
+        long initialRevision = -1,
+        string? redSkinId = null,
+        string? blueSkinId = null)
     {
         _room = room;
         _isOnline = isOnline;
@@ -52,6 +54,20 @@ public partial class GamePlayForm : BaseForm
 
         board.IsOnlineMode = _isOnline;
         board.PlayerSide = _myColor;
+        if (_isOnline)
+        {
+            board.RedSkinId = !string.IsNullOrWhiteSpace(redSkinId)
+                ? redSkinId
+                : (_myColor == "red" ? InventoryService.Instance.EquippedSkinId : PieceSkinCatalog.ClassicId);
+            board.BlueSkinId = !string.IsNullOrWhiteSpace(blueSkinId)
+                ? blueSkinId
+                : (_myColor == "blue" ? InventoryService.Instance.EquippedSkinId : PieceSkinCatalog.ClassicId);
+        }
+        else
+        {
+            board.RedSkinId = InventoryService.Instance.EquippedSkinId;
+            board.BlueSkinId = PieceSkinCatalog.ClassicId;
+        }
 
         board.OnPieceMoved += Board_OnPieceMoved;
         board.OnFreeAntiAirStrike += Board_OnFreeAntiAirStrike;
@@ -65,6 +81,12 @@ public partial class GamePlayForm : BaseForm
 
     private void GamePlayForm_Load(object? sender, EventArgs e)
     {
+        var me = SessionService.Instance.CurrentUser;
+        if (me != null && !RankProgressionTracker.HasPending)
+        {
+            RankProgressionTracker.OnMatchStarted(RankSystem.Resolve(me.EloRating));
+        }
+
         if (_isOnline)
         {
             this.Text = $"Cờ Tư Lệnh Online - Phòng {_room.RoomCode} ({(_myColor == "red" ? "PHE ĐỎ" : "PHE XANH")})";

@@ -25,6 +25,15 @@ public class ServerPlayerNamesDto
     public string? Blue { get; set; }
 }
 
+public class ServerPlayerSkinsDto
+{
+    [JsonPropertyName("red")]
+    public string? Red { get; set; }
+
+    [JsonPropertyName("blue")]
+    public string? Blue { get; set; }
+}
+
 public class ServerPieceDto
 {
     [JsonPropertyName("piece_id")]
@@ -93,6 +102,9 @@ public class RoomJoinedEvent
     [JsonPropertyName("player_names")]
     public ServerPlayerNamesDto? PlayerNames { get; set; }
 
+    [JsonPropertyName("player_skins")]
+    public ServerPlayerSkinsDto? PlayerSkins { get; set; }
+
     [JsonPropertyName("ready_user_ids")]
     public List<int> ReadyUserIds { get; set; } = new();
 
@@ -128,6 +140,9 @@ public class PlayerJoinedEvent
 
     [JsonPropertyName("username")]
     public string? Username { get; set; }
+
+    [JsonPropertyName("skin_id")]
+    public string? SkinId { get; set; }
 }
 
 public class PlayerLeftEvent
@@ -188,6 +203,9 @@ public class GameStartedEvent
 
     [JsonPropertyName("player_names")]
     public ServerPlayerNamesDto? PlayerNames { get; set; }
+
+    [JsonPropertyName("player_skins")]
+    public ServerPlayerSkinsDto? PlayerSkins { get; set; }
 
     [JsonPropertyName("board")]
     public List<ServerPieceDto> Board { get; set; } = new();
@@ -961,7 +979,7 @@ public sealed class RealtimeService
         if (!await ConnectAsync()) return false;
         if (_socket == null || !_socket.Connected) return false;
 
-        await _socket.EmitAsync("join_room", [new { room_code = roomCode.Trim() }]);
+        await _socket.EmitAsync("join_room", [new { room_code = roomCode.Trim(), skin_id = InventoryService.Instance.EquippedSkinId }]);
         return true;
     }
 

@@ -15,6 +15,7 @@ public partial class LobbyForm : BaseForm
     private Hud3DWidget? _pressedWidget;
 
     private int _currentRank = 0;
+    private int? _currentEliteRank = null;
     private int _newsIndex = 0;
     private float _quickJoinBoostPhase = 0f;
     private Image? _bgImage;
@@ -113,19 +114,20 @@ public partial class LobbyForm : BaseForm
             CustomFrontDraw = (g, r, _) => DrawUtilityIconCard(g, r, "bell", "Thông báo", Color.FromArgb(238, 204, 112))
         });
 
-        // Middle-left ELO & Rank (FLAT 2D - Military Brass & Gunmetal)
+        // Middle-left ELO & Rank (FLAT 2D - 50% opacity fill, full opacity text/border, glow-only hover)
         _widgets.Add(new Hud3DWidget
         {
             Id = "Elo",
             Shape = Hud3DShape.Cylinder,
             IsFlat = true,
+            KeepFillOnHover = true,
             Center = new Vec3(-495, -45, 0),
             Width = 128,
             Height = 128,
-            FillColorTop = Color.FromArgb(215, 36, 40, 42),
-            FillColorBottom = Color.FromArgb(230, 18, 21, 23),
-            BorderColor = Color.FromArgb(195, 212, 175, 75),
-            GlowColor = Color.FromArgb(150, 230, 188, 78),
+            FillColorTop = Color.FromArgb(108, 36, 40, 42),
+            FillColorBottom = Color.FromArgb(115, 18, 21, 23),
+            BorderColor = Color.FromArgb(255, 212, 175, 75),
+            GlowColor = Color.FromArgb(190, 230, 188, 78),
             OnClick = OpenLeaderboard,
             CustomFrontDraw = DrawEloFront
         });
@@ -238,21 +240,22 @@ public partial class LobbyForm : BaseForm
             CustomFrontDraw = DrawTopUpButtonFront
         });
 
-        // Row 2: AttitudeScore + ProfileBox (aligned top & bottom edges)
+        // Row 2: AttitudeScore + ProfileBox (AttitudeScore uses 50% opacity fill, full opacity text/border, glow-only hover)
         _widgets.Add(new Hud3DWidget
         {
             Id = "AttitudeScore",
             Shape = Hud3DShape.Cylinder,
+            KeepFillOnHover = true,
             PlanePivot = rightPivot,
             LocalX = -179,
             LocalY = -158,
             Width = 162,
             Height = 162,
             RotYDeg = rightRotY,
-            FillColorTop = Color.FromArgb(215, 34, 44, 36),
-            FillColorBottom = Color.FromArgb(230, 18, 24, 20),
-            BorderColor = Color.FromArgb(190, 146, 182, 126),
-            GlowColor = Color.FromArgb(145, 162, 204, 134),
+            FillColorTop = Color.FromArgb(108, 34, 44, 36),
+            FillColorBottom = Color.FromArgb(115, 18, 24, 20),
+            BorderColor = Color.FromArgb(255, 146, 182, 126),
+            GlowColor = Color.FromArgb(185, 162, 204, 134),
             OnClick = HandleAttitudeClick,
             CustomFrontDraw = DrawAttitudeFront
         });
@@ -355,6 +358,17 @@ public partial class LobbyForm : BaseForm
         UpdateUserInfoDisplay();
         _ = RealtimeService.Instance.ConnectAsync();
         await RefreshRankAsync();
+
+        var me = SessionService.Instance.CurrentUser;
+        if (me != null)
+        {
+            var currentRankInfo = RankSystem.Resolve(me.EloRating, _currentEliteRank);
+            if (RankProgressionTracker.ConsumeRankUpIfAny(currentRankInfo, out var oldRank) && oldRank != null)
+            {
+                using var rankUp = new RankUpForm(oldRank, currentRankInfo);
+                rankUp.ShowDialog(this);
+            }
+        }
     }
 
     private async Task RefreshRankAsync()
@@ -367,6 +381,12 @@ public partial class LobbyForm : BaseForm
             var ordered = board.OrderByDescending(u => u.EloRating).ToList();
             int idx = ordered.FindIndex(u => u.Id == me.Id || string.Equals(u.Username, me.Username, StringComparison.OrdinalIgnoreCase));
             _currentRank = idx >= 0 ? idx + 1 : 0;
+
+            var elites = ordered.Where(u => u.EloRating >= 1451).ToList();
+            int eliteIdx = elites.FindIndex(u => u.Id == me.Id || string.Equals(u.Username, me.Username, StringComparison.OrdinalIgnoreCase));
+            _currentEliteRank = (eliteIdx >= 0 && eliteIdx < 10) ? eliteIdx + 1 : null;
+
+            InvalidateWidget("Elo");
             InvalidateWidget("ShowCurrentRank");
             Invalidate();
         }
@@ -636,22 +656,33 @@ public partial class LobbyForm : BaseForm
     {
         var user = SessionService.Instance.CurrentUser;
         int elo = user?.EloRating ?? 1200;
-        string tier = elo >= 1600 ? "ĐẠI TƯỚNG" : elo >= 1400 ? "TRUNG TƯỚNG" : elo >= 1200 ? "THIẾU TÁ" : "TÂN BINH";
+        var rank = RankSystem.Resolve(elo, _currentEliteRank);
 
-        using var ringPen = new Pen(Color.FromArgb(130, 212, 175, 75), 3f);
+        using var ringPen = new Pen(Color.FromArgb(200, rank.PrimaryColor), 3f);
         g.DrawEllipse(ringPen, 9, 9, r.Width - 18, r.Height - 18);
 
-        using var lblFont = new Font("Segoe UI", 8.5F, FontStyle.Bold);
+        using var lblFont = new Font("Segoe UI", 8.2F, FontStyle.Bold);
         using var valFont = new Font("Segoe UI", 21F, FontStyle.Bold);
-        using var tierFont = new Font("Segoe UI", 7.8F, FontStyle.Bold);
-        using var lblBrush = new SolidBrush(Color.FromArgb(204, 210, 214));
+        using var tierFont = new Font("Segoe UI", 7.6F, FontStyle.Bold);
+        using var lblBrush = new SolidBrush(Color.FromArgb(220, 226, 232));
         using var valBrush = new SolidBrush(Color.White);
-        using var tierBrush = new SolidBrush(Color.FromArgb(234, 194, 88));
+        using var tierBrush = new SolidBrush(rank.PrimaryColor);
 
         var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-        g.DrawString("ELO", lblFont, lblBrush, new RectangleF(0, 18, r.Width, 20), sf);
-        g.DrawString(elo.ToString(), valFont, valBrush, new RectangleF(0, 38, r.Width, 44), sf);
-        g.DrawString(tier, tierFont, tierBrush, new RectangleF(0, 82, r.Width, 22), sf);
+        g.DrawString("ELO", lblFont, lblBrush, new RectangleF(0, 16, r.Width, 18), sf);
+        g.DrawString(elo.ToString(), valFont, valBrush, new RectangleF(0, 34, r.Width, 42), sf);
+
+        // Draw rank icon directly to the left of the rank name
+        float iconSize = 15f;
+        float gap = 3f;
+        SizeF textSize = g.MeasureString(rank.DisplayName, tierFont);
+        float totalW = iconSize + gap + textSize.Width;
+        float startX = (r.Width - totalW) * 0.5f;
+        float rowY = 81f;
+
+        RankSystem.DrawRankIcon(g, new RectangleF(startX, rowY + 2f, iconSize, iconSize), rank.Tier);
+        var sfLeft = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
+        g.DrawString(rank.DisplayName, tierFont, tierBrush, new RectangleF(startX + iconSize + gap, rowY, textSize.Width + 6f, 20f), sfLeft);
     }
 
     private void DrawRankBoxFront(Graphics g, RectangleF r, Hud3DWidget w)
@@ -1047,6 +1078,11 @@ public partial class LobbyForm : BaseForm
             SetQuickJoinQueueState(false);
             _ = RealtimeService.Instance.CancelQuickMatchAsync();
         }
+        var me = SessionService.Instance.CurrentUser;
+        if (me != null)
+        {
+            RankProgressionTracker.OnMatchStarted(RankSystem.Resolve(me.EloRating, _currentEliteRank));
+        }
         var roomForm = new RoomForm(room);
         roomForm.Show();
         this.Hide();
@@ -1085,6 +1121,11 @@ public partial class LobbyForm : BaseForm
         {
             SetQuickJoinQueueState(false);
             _ = RealtimeService.Instance.CancelQuickMatchAsync();
+        }
+        var me = SessionService.Instance.CurrentUser;
+        if (me != null)
+        {
+            RankProgressionTracker.OnMatchStarted(RankSystem.Resolve(me.EloRating, _currentEliteRank));
         }
         var practiceRoom = new RoomModel
         {
@@ -1126,8 +1167,10 @@ public partial class LobbyForm : BaseForm
 
     private void HandleAttitudeClick()
     {
-        int rep = SessionService.Instance.CurrentUser?.Reputation ?? 10;
-        ShowInfo($"Điểm uy tín hiện tại: {rep}/10.\nHoàn thành các trận đấu đầy đủ để giữ uy tín cao.", "Điểm Thái Độ & Uy Tín");
+        using var repForm = new ReputationForm();
+        repForm.ShowDialog(this);
+        InvalidateAllWidgetContent();
+        Invalidate();
     }
 
     private void HandleShopClick()
@@ -1151,10 +1194,15 @@ public partial class LobbyForm : BaseForm
         ShowInfo($"Trạng thái máy chủ ({ServerConfig.BaseUrl}): {status}\nChào mừng bạn đến với Cờ Tư Lệnh Online!", "Thông báo hệ thống");
     }
 
-    private void HandleSettingsClick()
+    private async void HandleSettingsClick()
     {
         using var dlg = new SettingsForm();
         dlg.ShowDialog(this);
+        if (dlg.LogoutRequested)
+        {
+            await PerformLogoutAsync();
+            return;
+        }
         InvalidateAllWidgetContent();
         Invalidate();
     }
@@ -1163,24 +1211,31 @@ public partial class LobbyForm : BaseForm
     {
         if (Confirm("Bạn có chắc chắn muốn đăng xuất?"))
         {
-            if (_isQuickMatching)
-            {
-                SetQuickJoinQueueState(false);
-                await RealtimeService.Instance.CancelQuickMatchAsync();
-            }
-            await RealtimeService.Instance.DisconnectAsync();
-            SessionService.Instance.Logout();
-            new LoginForm().Show();
-            this.FormClosed -= LobbyForm_FormClosed;
-            RealtimeService.Instance.OnQuickMatchFound -= Realtime_OnQuickMatchFound;
-            RealtimeService.Instance.OnQuickMatchCancelled -= Realtime_OnQuickMatchCancelled;
-            _animTimer.Stop();
-            _newsTimer.Stop();
-            foreach (var w in _widgets)
-            {
-                w.DisposeResources();
-            }
-            this.Close();
+            await PerformLogoutAsync();
         }
+    }
+
+    private async Task PerformLogoutAsync()
+    {
+        if (_isQuickMatching)
+        {
+            SetQuickJoinQueueState(false);
+            await RealtimeService.Instance.CancelQuickMatchAsync();
+        }
+        LoginForm.ClearRememberedSession();
+        RankProgressionTracker.Reset();
+        await RealtimeService.Instance.DisconnectAsync();
+        SessionService.Instance.Logout();
+        new LoginForm().Show();
+        this.FormClosed -= LobbyForm_FormClosed;
+        RealtimeService.Instance.OnQuickMatchFound -= Realtime_OnQuickMatchFound;
+        RealtimeService.Instance.OnQuickMatchCancelled -= Realtime_OnQuickMatchCancelled;
+        _animTimer.Stop();
+        _newsTimer.Stop();
+        foreach (var w in _widgets)
+        {
+            w.DisposeResources();
+        }
+        this.Close();
     }
 }

@@ -134,11 +134,11 @@ public partial class BoardControl
 
         if (Math.Abs(scale - 1f) > 0.01f)
         {
-            mainPiece.DrawScaled(g, rect);
+            mainPiece.DrawScaled(g, rect, GetSkinForSide(mainPiece.Side));
         }
         else
         {
-            mainPiece.Draw(g, rect);
+            mainPiece.DrawWithSkin(g, rect, GetSkinForSide(mainPiece.Side));
         }
 
         if (passengers.Count > 0)
@@ -152,7 +152,7 @@ public partial class BoardControl
                     1 => new Rectangle(rect.Right - miniSize + 5, rect.Bottom - miniSize + 5, miniSize, miniSize),
                     _ => new Rectangle(rect.Left - 5, rect.Top - 5, miniSize, miniSize)
                 };
-                passengers[i].DrawScaled(g, miniRect);
+                passengers[i].DrawScaled(g, miniRect, GetSkinForSide(passengers[i].Side));
             }
         }
     }

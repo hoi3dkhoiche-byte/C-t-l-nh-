@@ -8,6 +8,8 @@ public partial class RoomForm : BaseForm
     private string _myColor = "red";
     private int? _redUserId;
     private int? _blueUserId;
+    private string _redSkinId = PieceSkinCatalog.ClassicId;
+    private string _blueSkinId = PieceSkinCatalog.ClassicId;
     private bool _hasSentReady;
     private bool _transitioningToGame;
     private bool _leavingHandled;
@@ -200,6 +202,8 @@ public partial class RoomForm : BaseForm
             _myColor = ev.YourColor;
             _redUserId = ev.Players.Red;
             _blueUserId = ev.Players.Blue;
+            if (!string.IsNullOrWhiteSpace(ev.PlayerSkins?.Red)) _redSkinId = ev.PlayerSkins.Red;
+            if (!string.IsNullOrWhiteSpace(ev.PlayerSkins?.Blue)) _blueSkinId = ev.PlayerSkins.Blue;
             _room.HostUserId = _redUserId ?? _room.HostUserId;
             _room.GuestUserId = _blueUserId;
 
@@ -230,7 +234,9 @@ public partial class RoomForm : BaseForm
                     turnSeconds: ev.Game.TurnSeconds,
                     initialMoveCount: ev.Game.MoveCount + 1,
                     initialTurnRemainingSeconds: ev.Game.TurnRemainingSeconds,
-                    initialRevision: ev.Game.Revision
+                    initialRevision: ev.Game.Revision,
+                    redSkinId: _redSkinId,
+                    blueSkinId: _blueSkinId
                 );
                 gameForm.Show();
                 this.FormClosed -= RoomForm_FormClosed;
@@ -273,11 +279,13 @@ public partial class RoomForm : BaseForm
             {
                 _blueUserId = ev.UserId;
                 _room.GuestUserId = ev.UserId;
+                if (!string.IsNullOrWhiteSpace(ev.SkinId)) _blueSkinId = ev.SkinId;
             }
             else if (ev.Color == "red")
             {
                 _redUserId = ev.UserId;
                 _room.HostUserId = ev.UserId;
+                if (!string.IsNullOrWhiteSpace(ev.SkinId)) _redSkinId = ev.SkinId;
             }
 
             await RefreshPlayerNamesAsync();
@@ -387,6 +395,8 @@ public partial class RoomForm : BaseForm
 
             _redUserId = ev.Players.Red;
             _blueUserId = ev.Players.Blue;
+            if (!string.IsNullOrWhiteSpace(ev.PlayerSkins?.Red)) _redSkinId = ev.PlayerSkins.Red;
+            if (!string.IsNullOrWhiteSpace(ev.PlayerSkins?.Blue)) _blueSkinId = ev.PlayerSkins.Blue;
             await RefreshPlayerNamesAsync();
 
             UnsubscribeRealtimeEvents();
@@ -400,7 +410,9 @@ public partial class RoomForm : BaseForm
                 turnSeconds: ev.TurnSeconds,
                 initialMoveCount: 1,
                 initialTurnRemainingSeconds: ev.TurnSeconds,
-                initialRevision: ev.Revision
+                initialRevision: ev.Revision,
+                redSkinId: _redSkinId,
+                blueSkinId: _blueSkinId
             );
             gameForm.Show();
             this.FormClosed -= RoomForm_FormClosed;
