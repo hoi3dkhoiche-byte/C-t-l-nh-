@@ -57,4 +57,8 @@ CoTuLenh.Client/ClientAPP/remember.json
 
 # Agent & rollback artifacts
 .agent/
+.agents/
 .rollback/
+
+# Local Word documents
+*.docx
