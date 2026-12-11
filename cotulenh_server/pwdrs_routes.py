@@ -8,6 +8,7 @@ from flask_bcrypt import generate_password_hash
 from models import db, User, PasswordReset
 from mail_service import send_otp_email    
 from flask_bcrypt import generate_password_hash, check_password_hash
+from flask_jwt_extended import jwt_required, get_jwt_identity  
 
 OTP_TTL_MINUTES = 5
 MAX_OTP_ATTEMPTS = 5
@@ -64,7 +65,11 @@ def send_otp():
 def password_error(password): 
     if len(password) < 8: 
         return "Mật khẩu phải từ 8 ký tự trở lên"
-    if not re.search (r"[a-zA-z]", password): 
+    if len(password) > 64: 
+        return "Mật khẩu tối đa 64 ký tự"
+    if not password.isascii(): 
+        return "Mật khẩu không được chứa chữ có dấu"
+    if not re.search (r"[a-zA-Z]", password): 
         return "Mật khẩu phải có ít nhất 1 chữ cái"
     if not re.search(r"[0-9]",password): 
         return "Mật khẩu phải có ít nhất một chữ số"
