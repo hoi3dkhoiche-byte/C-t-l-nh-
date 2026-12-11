@@ -6,6 +6,38 @@ namespace ClientAPP;
 
 public partial class LobbyForm : BaseForm
 {
+    private static LobbyForm? _activeInstance;
+    public static LobbyForm? ActiveInstance => _activeInstance != null && !_activeInstance.IsDisposed ? _activeInstance : null;
+
+    private bool _isInBattleLock = false;
+    private Form? _activeBattleForm = null;
+    private Bitmap? _blurredLobbyCache = null;
+    private Size _blurredCacheSize = Size.Empty;
+
+    public static LobbyForm ShowOrActivate(bool refreshState = true)
+    {
+        var existing = ActiveInstance;
+        if (existing != null)
+        {
+            if (!existing.Visible) existing.Show();
+            if (existing.WindowState == FormWindowState.Minimized)
+            {
+                existing.WindowState = FormWindowState.Normal;
+            }
+            existing.BringToFront();
+            existing.Activate();
+            if (refreshState && !existing._isInBattleLock)
+            {
+                _ = existing.RefreshLobbyStateAfterReturnAsync();
+            }
+            return existing;
+        }
+
+        var lobby = new LobbyForm();
+        lobby.Show();
+        return lobby;
+    }
+
     private readonly Hud3DCamera _camera = new();
     private readonly List<Hud3DWidget> _widgets = new();
     private readonly System.Windows.Forms.Timer _animTimer = new();
@@ -25,6 +57,20 @@ public partial class LobbyForm : BaseForm
     private DateTime _quickMatchStartedAt;
     private int _lastQueueSeconds = -1;
 
+    private sealed class BattlefieldParticle
+    {
+        public float X, Y, Vx, Vy, Size, Phase, SwayAmp, SwayFreq;
+        public int Alpha;
+        public Color Color;
+        public bool IsSpark;
+        public bool IsForeground;
+    }
+
+    private readonly List<BattlefieldParticle> _ambientParticles = new();
+    private readonly Random _ambientRng = new();
+    private float _ambientTime = 0f;
+    private bool _ambientInitialized = false;
+
     private readonly (string Tag, string Title, string Body)[] _newsSlides =
     {
         ("CHIẾN DỊCH MÙA 1", "Giải Đấu Cờ Tư Lệnh Toàn Quân", "Leo bảng xếp hạng ELO để nhận huy hiệu Tư Lệnh Tối Cao và phần thưởng Xu mỗi tuần."),
@@ -34,6 +80,7 @@ public partial class LobbyForm : BaseForm
 
     public LobbyForm()
     {
+        _activeInstance = this;
         InitializeComponent();
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         DoubleBuffered = true;
@@ -349,20 +396,29 @@ public partial class LobbyForm : BaseForm
     private async void LobbyForm_Load(object? sender, EventArgs e)
     {
         this.Text = $"Cờ Tư Lệnh Online - Trang Chủ ({ServerConfig.BaseUrl})";
+        _ = RealtimeService.Instance.ConnectAsync();
+        await RefreshLobbyStateAfterReturnAsync();
+    }
 
+    private async Task RefreshLobbyStateAfterReturnAsync()
+    {
+        if (IsDisposed) return;
         var refreshed = await AuthService.GetMeAsync();
+        if (IsDisposed) return;
         if (refreshed != null)
         {
             SessionService.Instance.SetCurrentUser(refreshed, SessionService.Instance.Token);
         }
 
         UpdateUserInfoDisplay();
-        BgmService.StartLobbyMusic();
-        _ = RealtimeService.Instance.ConnectAsync();
+        if (!_isInBattleLock)
+        {
+            BgmService.StartLobbyMusic();
+        }
         await RefreshRankAsync();
 
         var me = SessionService.Instance.CurrentUser;
-        if (me != null)
+        if (me != null && !IsDisposed && !_isInBattleLock)
         {
             var currentRankInfo = RankSystem.Resolve(me.EloRating, _currentEliteRank);
             if (RankProgressionTracker.ConsumeRankUpIfAny(currentRankInfo, out var oldRank) && oldRank != null)
@@ -371,6 +427,78 @@ public partial class LobbyForm : BaseForm
                 rankUp.ShowDialog(this);
             }
         }
+    }
+
+    public void LockForBattle(Form battleForm)
+    {
+        if (IsDisposed) return;
+        if (InvokeRequired)
+        {
+            try { BeginInvoke(() => LockForBattle(battleForm)); } catch { }
+            return;
+        }
+
+        _isInBattleLock = true;
+        _activeBattleForm = battleForm;
+        if (_hoveredWidget != null) { _hoveredWidget.IsHovered = false; _hoveredWidget = null; }
+        if (_pressedWidget != null) { _pressedWidget.IsPressed = false; _pressedWidget = null; }
+        Cursor = Cursors.Default;
+
+        if (_isQuickMatching)
+        {
+            SetQuickJoinQueueState(false);
+        }
+
+        if (!Visible) Show();
+        _blurredLobbyCache?.Dispose();
+        _blurredLobbyCache = null;
+        _blurredCacheSize = Size.Empty;
+
+        battleForm.FormClosed += (_, _) => UnlockFromBattle();
+        Invalidate();
+    }
+
+    public void UnlockFromBattle()
+    {
+        if (IsDisposed) return;
+        if (InvokeRequired)
+        {
+            try { BeginInvoke(UnlockFromBattle); } catch { }
+            return;
+        }
+
+        if (!_isInBattleLock && _activeBattleForm == null) return;
+        _isInBattleLock = false;
+        _activeBattleForm = null;
+        _blurredLobbyCache?.Dispose();
+        _blurredLobbyCache = null;
+        _blurredCacheSize = Size.Empty;
+
+        if (!Visible) Show();
+        if (WindowState == FormWindowState.Minimized)
+        {
+            WindowState = FormWindowState.Normal;
+        }
+        BringToFront();
+        Activate();
+        Invalidate();
+        _ = RefreshLobbyStateAfterReturnAsync();
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (_isInBattleLock && _activeBattleForm != null && !_activeBattleForm.IsDisposed && e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            if (_activeBattleForm.WindowState == FormWindowState.Minimized)
+            {
+                _activeBattleForm.WindowState = FormWindowState.Normal;
+            }
+            _activeBattleForm.BringToFront();
+            _activeBattleForm.Activate();
+            return;
+        }
+        base.OnFormClosing(e);
     }
 
     private async Task RefreshRankAsync()
@@ -400,6 +528,9 @@ public partial class LobbyForm : BaseForm
 
     private void LobbyForm_FormClosed(object? sender, FormClosedEventArgs e)
     {
+        if (_activeInstance == this) _activeInstance = null;
+        _blurredLobbyCache?.Dispose();
+        _blurredLobbyCache = null;
         BgmService.Stop();
         if (_isQuickMatching)
         {
@@ -435,6 +566,7 @@ public partial class LobbyForm : BaseForm
 
     private void AnimTimer_Tick(object? sender, EventArgs e)
     {
+        if (_isInBattleLock) return;
         bool dirty = false;
         foreach (var w in _widgets)
         {
@@ -472,6 +604,12 @@ public partial class LobbyForm : BaseForm
             }
         }
 
+        if (AppSettings.Instance.AnimationsEnabled)
+        {
+            UpdateAmbientParticles(0.016f);
+            dirty = true;
+        }
+
         if (dirty)
         {
             Invalidate();
@@ -480,6 +618,12 @@ public partial class LobbyForm : BaseForm
 
     private void LobbyForm_MouseMove(object? sender, MouseEventArgs e)
     {
+        if (_isInBattleLock)
+        {
+            if (_hoveredWidget != null) { _hoveredWidget.IsHovered = false; _hoveredWidget = null; }
+            Cursor = Cursors.Default;
+            return;
+        }
         Hud3DWidget? hit = null;
         for (int i = _widgets.Count - 1; i >= 0; i--)
         {
@@ -511,6 +655,19 @@ public partial class LobbyForm : BaseForm
 
     private void LobbyForm_MouseDown(object? sender, MouseEventArgs e)
     {
+        if (_isInBattleLock)
+        {
+            if (_activeBattleForm != null && !_activeBattleForm.IsDisposed)
+            {
+                if (_activeBattleForm.WindowState == FormWindowState.Minimized)
+                {
+                    _activeBattleForm.WindowState = FormWindowState.Normal;
+                }
+                _activeBattleForm.BringToFront();
+                _activeBattleForm.Activate();
+            }
+            return;
+        }
         if (e.Button != MouseButtons.Left) return;
         if (_hoveredWidget != null)
         {
@@ -521,6 +678,11 @@ public partial class LobbyForm : BaseForm
 
     private void LobbyForm_MouseUp(object? sender, MouseEventArgs e)
     {
+        if (_isInBattleLock)
+        {
+            _pressedWidget = null;
+            return;
+        }
         if (e.Button != MouseButtons.Left) return;
         var pressed = _pressedWidget;
         if (pressed != null)
@@ -537,12 +699,37 @@ public partial class LobbyForm : BaseForm
 
     protected override void OnPaint(PaintEventArgs e)
     {
+        if (ClientSize.Width <= 0 || ClientSize.Height <= 0) return;
+
         var g = e.Graphics;
+        if (!_isInBattleLock)
+        {
+            RenderLobbyScene(g);
+            return;
+        }
+
+        EnsureBlurredLobbyCache();
+        if (_blurredLobbyCache != null)
+        {
+            g.DrawImage(_blurredLobbyCache, 0, 0);
+        }
+
+        using (var tint = new SolidBrush(Color.FromArgb(145, 8, 10, 14)))
+        {
+            g.FillRectangle(tint, ClientRectangle);
+        }
+
+        DrawBattleLockOverlay(g);
+    }
+
+    private void RenderLobbyScene(Graphics g)
+    {
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
 
         DrawTacticalBackground(g);
+        DrawBattlefieldAtmosphere(g, foreground: false);
 
         float layoutScale = MathF.Min(ClientSize.Width / 1280f, ClientSize.Height / 720f);
         _camera.Fov = 960f * layoutScale;
@@ -553,6 +740,82 @@ public partial class LobbyForm : BaseForm
         {
             w.Render(g, _camera, layoutScale);
         }
+
+        DrawBattlefieldAtmosphere(g, foreground: true);
+    }
+
+    private void EnsureBlurredLobbyCache()
+    {
+        int w = ClientSize.Width;
+        int h = ClientSize.Height;
+        if (w <= 0 || h <= 0) return;
+        if (_blurredLobbyCache != null && _blurredCacheSize == ClientSize) return;
+
+        _blurredLobbyCache?.Dispose();
+        _blurredLobbyCache = null;
+
+        using var fullBmp = new Bitmap(w, h);
+        using (var fg = Graphics.FromImage(fullBmp))
+        {
+            RenderLobbyScene(fg);
+        }
+
+        int smallW = Math.Max(1, w / 10);
+        int smallH = Math.Max(1, h / 10);
+        using var smallBmp = new Bitmap(smallW, smallH);
+        using (var sg = Graphics.FromImage(smallBmp))
+        {
+            sg.InterpolationMode = InterpolationMode.HighQualityBilinear;
+            sg.DrawImage(fullBmp, new Rectangle(0, 0, smallW, smallH));
+        }
+
+        var blurred = new Bitmap(w, h);
+        using (var bg = Graphics.FromImage(blurred))
+        {
+            bg.InterpolationMode = InterpolationMode.HighQualityBilinear;
+            bg.DrawImage(smallBmp, new Rectangle(0, 0, w, h));
+        }
+
+        _blurredLobbyCache = blurred;
+        _blurredCacheSize = ClientSize;
+    }
+
+    private void DrawBattleLockOverlay(Graphics g)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+
+        int w = ClientSize.Width;
+        int h = ClientSize.Height;
+        int bandH = 128;
+        int bandY = (h - bandH) / 2;
+        var bandRect = new Rectangle(0, bandY, w, bandH);
+
+        using (var bandBrush = new SolidBrush(Color.FromArgb(205, 14, 17, 22)))
+        {
+            g.FillRectangle(bandBrush, bandRect);
+        }
+        using (var topPen = new Pen(Color.FromArgb(215, 220, 168, 58), 2f))
+        using (var botPen = new Pen(Color.FromArgb(215, 185, 58, 52), 2f))
+        {
+            g.DrawLine(topPen, 0, bandY, w, bandY);
+            g.DrawLine(botPen, 0, bandY + bandH, w, bandY + bandH);
+        }
+
+        var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        using var titleFont = new Font("Segoe UI", 28F, FontStyle.Bold);
+        using var shadowBrush = new SolidBrush(Color.FromArgb(200, 0, 0, 0));
+        using var titleBrush = new SolidBrush(Color.FromArgb(255, 215, 96));
+
+        var titleRect = new RectangleF(20, bandY + 18, w - 40, 56);
+        var shadowRect = new RectangleF(titleRect.X + 2, titleRect.Y + 3, titleRect.Width, titleRect.Height);
+        g.DrawString("ĐANG TRÊN CHIẾN TRẬN", titleFont, shadowBrush, shadowRect, sf);
+        g.DrawString("ĐANG TRÊN CHIẾN TRẬN", titleFont, titleBrush, titleRect, sf);
+
+        using var subFont = new Font("Segoe UI", 10.5F, FontStyle.Regular);
+        using var subBrush = new SolidBrush(Color.FromArgb(215, 214, 220, 226));
+        g.DrawString("Sảnh chính đã được khóa — Hoàn thành hoặc thoát trận đấu để tiếp tục",
+            subFont, subBrush, new RectangleF(20, bandY + 76, w - 40, 32), sf);
     }
 
     private void LoadBackgroundImage()
@@ -598,6 +861,112 @@ public partial class LobbyForm : BaseForm
                 Color.FromArgb(28, 32, 34),
                 LinearGradientMode.ForwardDiagonal);
             g.FillRectangle(bgBrush, rect);
+        }
+    }
+
+    private void InitAmbientParticles(int width, int height)
+    {
+        _ambientParticles.Clear();
+        Color[] dustPalette =
+        {
+            Color.FromArgb(195, 190, 178),
+            Color.FromArgb(168, 162, 152)
+        };
+        Color[] sparkPalette =
+        {
+            Color.FromArgb(253, 224, 102),
+            Color.FromArgb(249, 115, 22),
+            Color.FromArgb(239, 68, 68)
+        };
+
+        for (int i = 0; i < 34; i++)
+        {
+            _ambientParticles.Add(new BattlefieldParticle
+            {
+                X = (float)(_ambientRng.NextDouble() * width),
+                Y = (float)(_ambientRng.NextDouble() * height),
+                Vx = 28f + (float)(_ambientRng.NextDouble() * 56f),
+                Vy = -20f + (float)(_ambientRng.NextDouble() * 36f),
+                Size = 1.8f + (float)(_ambientRng.NextDouble() * 2.8f),
+                Phase = (float)(_ambientRng.NextDouble() * Math.PI * 2.0),
+                SwayAmp = 4f + (float)(_ambientRng.NextDouble() * 8f),
+                SwayFreq = 0.8f + (float)(_ambientRng.NextDouble() * 1.4f),
+                Alpha = 38 + _ambientRng.Next(58),
+                Color = dustPalette[i % dustPalette.Length],
+                IsSpark = false,
+                IsForeground = false
+            });
+        }
+
+        for (int i = 0; i < 22; i++)
+        {
+            _ambientParticles.Add(new BattlefieldParticle
+            {
+                X = (float)(_ambientRng.NextDouble() * width),
+                Y = (float)(_ambientRng.NextDouble() * height),
+                Vx = 80f + (float)(_ambientRng.NextDouble() * 110f),
+                Vy = -60f + (float)(_ambientRng.NextDouble() * 48f),
+                Size = 1.8f + (float)(_ambientRng.NextDouble() * 2.0f),
+                Phase = (float)(_ambientRng.NextDouble() * Math.PI * 2.0),
+                SwayAmp = 6f + (float)(_ambientRng.NextDouble() * 12f),
+                SwayFreq = 1.8f + (float)(_ambientRng.NextDouble() * 2.2f),
+                Alpha = 145 + _ambientRng.Next(95),
+                Color = sparkPalette[i % sparkPalette.Length],
+                IsSpark = true,
+                IsForeground = i < 6
+            });
+        }
+
+        _ambientInitialized = true;
+    }
+
+    private void UpdateAmbientParticles(float dt)
+    {
+        int w = ClientSize.Width;
+        int h = ClientSize.Height;
+        if (w <= 0 || h <= 0) return;
+
+        if (!_ambientInitialized)
+        {
+            InitAmbientParticles(w, h);
+        }
+
+        _ambientTime += dt;
+        if (_ambientTime > 10000f) _ambientTime -= 10000f;
+
+        foreach (var p in _ambientParticles)
+        {
+            p.X += p.Vx * dt;
+            p.Y += (p.Vy + MathF.Sin(_ambientTime * p.SwayFreq + p.Phase) * p.SwayAmp) * dt;
+
+            if (p.X > w + 16f)
+            {
+                p.X = -16f;
+                p.Y = (float)(_ambientRng.NextDouble() * h);
+            }
+            if (p.Y < -16f) p.Y = h + 12f;
+            else if (p.Y > h + 16f) p.Y = -12f;
+        }
+    }
+
+    private void DrawBattlefieldAtmosphere(Graphics g, bool foreground)
+    {
+        if (!AppSettings.Instance.AnimationsEnabled || _ambientParticles.Count == 0) return;
+
+        foreach (var p in _ambientParticles)
+        {
+            if (p.IsForeground != foreground) continue;
+
+            if (!p.IsSpark)
+            {
+                using var b = new SolidBrush(Color.FromArgb(p.Alpha, p.Color));
+                g.FillEllipse(b, p.X - p.Size * 0.5f, p.Y - p.Size * 0.5f, p.Size, p.Size);
+            }
+            else
+            {
+                using var dotBrush = new SolidBrush(Color.FromArgb(p.Alpha, 255, 236, 130));
+                g.FillEllipse(dotBrush, p.X - p.Size * 0.55f, p.Y - p.Size * 0.55f, p.Size * 1.1f, p.Size * 1.1f);
+            }
         }
     }
 
@@ -810,64 +1179,83 @@ public partial class LobbyForm : BaseForm
 
     private void DrawQuickJoinBottomFire(Graphics g, RectangleF r, bool animOn)
     {
-        // Subtle ember glow along the bottom edge
-        var glowRect = new RectangleF(0, r.Height - 24, r.Width, 24);
-        using (var emberGlow = new LinearGradientBrush(
-            glowRect,
-            Color.FromArgb(0, 239, 68, 68),
-            Color.FromArgb(135, 249, 115, 22),
-            LinearGradientMode.Vertical))
+        var prevSmoothing = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.None;
+        try
         {
-            g.FillRectangle(emberGlow, glowRect);
-        }
+            const float px = 4f;
+            int cols = Math.Max(1, (int)Math.Floor((r.Width - 6f) / px));
+            float startX = (r.Width - cols * px) * 0.5f;
+            int frame = animOn ? (int)(_quickJoinFirePhase * 2.5f) : 0;
 
-        if (!animOn) return;
-
-        // Flickering small flame tongues along the bottom edge
-        const int flameCount = 18;
-        float step = (r.Width - 16f) / flameCount;
-        for (int i = 0; i < flameCount; i++)
-        {
-            float fx = 8f + (i + 0.5f) * step;
-            float wave1 = MathF.Sin(_quickJoinFirePhase * 1.4f + i * 1.7f);
-            float wave2 = MathF.Cos(_quickJoinFirePhase * 2.1f + i * 2.3f);
-            float hOuter = 9f + (wave1 * 0.5f + 0.5f) * 8f + (wave2 * 0.5f + 0.5f) * 4f;
-            float wOuter = step * 0.82f;
-
-            var outerPts = new[]
+            for (int col = 0; col < cols; col++)
             {
-                new PointF(fx - wOuter * 0.5f, r.Height),
-                new PointF(fx + wave2 * 2.2f, r.Height - hOuter),
-                new PointF(fx + wOuter * 0.5f, r.Height)
-            };
-            using (var outerBrush = new SolidBrush(Color.FromArgb(185, 249, 115, 22)))
-            {
-                g.FillPolygon(outerBrush, outerPts);
+                float normX = cols > 1 ? col / (float)(cols - 1) : 0.5f;
+                float edgeTaper = Math.Clamp(MathF.Min(normX, 1f - normX) * 5.5f, 0.35f, 1f);
+
+                float w1 = MathF.Sin(frame * 0.72f + col * 0.65f);
+                float w2 = MathF.Cos(frame * 1.15f - col * 1.13f);
+                int hash = ((col * 73856093) ^ (frame * 19349663)) & 0x7fffffff;
+                float jitter = (hash % 100) / 100f;
+
+                int maxRows = animOn ? 6 : 3;
+                float rawH = (1.1f + (w1 * 0.5f + 0.5f) * 2.2f + (w2 * 0.5f + 0.5f) * 1.6f + jitter * 1.1f) * edgeTaper;
+                int hRows = Math.Clamp((int)MathF.Round(rawH), 1, maxRows);
+
+                for (int row = 0; row < hRows; row++)
+                {
+                    float ratio = (row + 0.5f) / hRows;
+                    float dither = (((col + row + frame) & 1) == 0) ? -0.06f : 0.06f;
+                    float band = ratio + dither;
+
+                    Color c;
+                    if (band < 0.25f)
+                    {
+                        c = ((col + row) & 1) == 0
+                            ? Color.FromArgb(255, 254, 240, 138)
+                            : Color.FromArgb(255, 253, 224, 71);
+                    }
+                    else if (band < 0.52f)
+                    {
+                        c = Color.FromArgb(245, 249, 115, 22);
+                    }
+                    else if (band < 0.78f)
+                    {
+                        c = Color.FromArgb(230, 234, 88, 12);
+                    }
+                    else
+                    {
+                        c = Color.FromArgb(200, 185, 28, 28);
+                    }
+
+                    using var b = new SolidBrush(c);
+                    g.FillRectangle(b, startX + col * px, r.Height - (row + 1) * px, px, px);
+                }
             }
 
-            float hInner = hOuter * 0.58f;
-            float wInner = wOuter * 0.48f;
-            var innerPts = new[]
+            if (animOn)
             {
-                new PointF(fx - wInner * 0.5f, r.Height),
-                new PointF(fx + wave1 * 1.4f, r.Height - hInner),
-                new PointF(fx + wInner * 0.5f, r.Height)
-            };
-            using (var innerBrush = new SolidBrush(Color.FromArgb(225, 253, 224, 71)))
-            {
-                g.FillPolygon(innerBrush, innerPts);
+                const int sparkCount = 9;
+                for (int i = 0; i < sparkCount; i++)
+                {
+                    int life = (frame + i * 3) % 8;
+                    int sparkCol = Math.Clamp(((i * 11 + frame / 2 + (i % 3) * 5) % cols), 0, cols - 1);
+                    int baseRow = 4 + (life / 2); // 4..7 rows up (1-4 rows above flame edge)
+                    int alpha = Math.Clamp(235 - life * 24, 65, 255);
+                    Color sparkColor = life < 3
+                        ? Color.FromArgb(alpha, 253, 224, 71)
+                        : life < 6
+                            ? Color.FromArgb(alpha, 249, 115, 22)
+                            : Color.FromArgb(alpha, 185, 28, 28);
+
+                    using var sb = new SolidBrush(sparkColor);
+                    g.FillRectangle(sb, startX + sparkCol * px, r.Height - (baseRow + 1) * px, px, px);
+                }
             }
         }
-
-        // Tiny rising ember sparks from the bottom edge
-        for (int i = 0; i < 8; i++)
+        finally
         {
-            float t = (_quickJoinFirePhase * 0.22f + i * 0.137f) % 1f;
-            float ex = 16f + ((i * 31f + MathF.Sin(_quickJoinFirePhase + i) * 6f) % (r.Width - 32f));
-            float ey = r.Height - 4f - t * 24f;
-            int alpha = Math.Clamp((int)((1f - t) * 230), 0, 255);
-            using var sparkBrush = new SolidBrush(Color.FromArgb(alpha, 254, 215, 102));
-            g.FillEllipse(sparkBrush, ex, ey, 2.8f, 2.8f);
+            g.SmoothingMode = prevSmoothing;
         }
     }
 
@@ -1191,8 +1579,8 @@ public partial class LobbyForm : BaseForm
             IsOfflinePractice = true
         };
         var gameForm = new GamePlayForm(practiceRoom);
+        LockForBattle(gameForm);
         gameForm.Show();
-        this.Hide();
     }
 
     private void OpenDepositForm()
@@ -1283,6 +1671,9 @@ public partial class LobbyForm : BaseForm
         await RealtimeService.Instance.DisconnectAsync();
         SessionService.Instance.Logout();
         new LoginForm().Show();
+        if (_activeInstance == this) _activeInstance = null;
+        _blurredLobbyCache?.Dispose();
+        _blurredLobbyCache = null;
         this.FormClosed -= LobbyForm_FormClosed;
         RealtimeService.Instance.OnQuickMatchFound -= Realtime_OnQuickMatchFound;
         RealtimeService.Instance.OnQuickMatchCancelled -= Realtime_OnQuickMatchCancelled;

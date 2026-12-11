@@ -40,6 +40,8 @@ public partial class LoginForm : BaseForm
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
+        if (ClientSize.Width <= 0 || ClientSize.Height <= 0) return;
+
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
@@ -118,8 +120,7 @@ public partial class LoginForm : BaseForm
                             GameApiService.Instance.CacheUser(verifiedUser.Id, verifiedUser.Username);
                             await RealtimeService.Instance.ConnectAsync(forceReconnect: true);
 
-                            var lobby = new LobbyForm();
-                            lobby.Show();
+                            LobbyForm.ShowOrActivate(refreshState: false);
                             this.Hide();
                             return;
                         }
@@ -225,8 +226,7 @@ public partial class LoginForm : BaseForm
                 // Kết nối Socket.IO kèm JWT token của tài khoản vừa đăng nhập
                 await RealtimeService.Instance.ConnectAsync(forceReconnect: true);
 
-                var lobby = new LobbyForm();
-                lobby.Show();
+                LobbyForm.ShowOrActivate(refreshState: false);
                 this.Hide();
             }
             else

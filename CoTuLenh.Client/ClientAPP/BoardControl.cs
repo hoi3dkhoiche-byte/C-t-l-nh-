@@ -188,6 +188,7 @@ public partial class BoardControl : UserControl
         public float X, Y, Vx, Vy, Size, Life, MaxLife;
         public Color Color;
         public int Shape; // 0 = square spark, 1 = soft smoke circle, 2 = diamond glint
+        public bool DrawUnderPieces;
     }
 
     private sealed class FloatingCombatText
@@ -208,7 +209,6 @@ public partial class BoardControl : UserControl
     private readonly List<FloatingCombatText> floatingTexts = new();
     private readonly List<ShockwaveRing> shockwaves = new();
     private readonly Random vfxRng = new();
-    private float shakeIntensity = 0f;
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     [System.ComponentModel.Browsable(false)]
@@ -267,16 +267,7 @@ public partial class BoardControl : UserControl
             if (ft.Life <= 0f) floatingTexts.RemoveAt(i);
         }
 
-        if (shakeIntensity > 0.15f)
-        {
-            shakeIntensity *= 0.84f;
-        }
-        else
-        {
-            shakeIntensity = 0f;
-        }
-
-        if (indieParticles.Count == 0 && shockwaves.Count == 0 && floatingTexts.Count == 0 && shakeIntensity <= 0f)
+        if (indieParticles.Count == 0 && shockwaves.Count == 0 && floatingTexts.Count == 0)
         {
             vfxTimer.Stop();
         }
@@ -1285,13 +1276,12 @@ public partial class BoardControl : UserControl
             {
                 if (!canReach && edgeCell.HasValue)
                 {
-                    // Bị bắn hạ trên đường bay trước khi tới đích -> nổ ngay ô rìa, không diệt được mục tiêu
-                    piece.IsAlive = false;
-                    piece.X = edgeCell.Value.X;
-                    piece.Y = edgeCell.Value.Y;
-
-                    StartExplosionAnimation(edgeCell.Value, edgeDefenders, () =>
+                    // Bị bắn hạ trên đường bay trước khi tới đích -> máy bay bay tới rìa và bị đơn vị giữ vành đai lửa bắn rơi
+                    StartExplosionAnimation(piece, oldX, oldY, edgeCell.Value, edgeDefenders, () =>
                     {
+                        piece.IsAlive = false;
+                        piece.X = edgeCell.Value.X;
+                        piece.Y = edgeCell.Value.Y;
                         FinishTurnAfterMove(piece, edgeCell.Value.X, edgeCell.Value.Y, null);
                     });
                     return;
@@ -1373,12 +1363,11 @@ public partial class BoardControl : UserControl
             // Trường hợp 3: Di chuyển tới ô trống / ghép quân nhưng ô đích nằm ngay rìa vành đai lửa
             if (edgeCell.HasValue && !piece.IsHero)
             {
-                piece.IsAlive = false;
-                piece.X = edgeCell.Value.X;
-                piece.Y = edgeCell.Value.Y;
-
-                StartExplosionAnimation(edgeCell.Value, edgeDefenders, () =>
+                StartExplosionAnimation(piece, oldX, oldY, edgeCell.Value, edgeDefenders, () =>
                 {
+                    piece.IsAlive = false;
+                    piece.X = edgeCell.Value.X;
+                    piece.Y = edgeCell.Value.Y;
                     FinishTurnAfterMove(piece, edgeCell.Value.X, edgeCell.Value.Y, null);
                 });
                 return;
@@ -1784,21 +1773,23 @@ public partial class BoardControl : UserControl
         }
     }
 
-    private void StartExplosionAnimation(Point gridPos, List<PieceView> defenders, Action onComplete)
+    private void StartExplosionAnimation(PieceView? plane, int fromX, int fromY, Point edgeGridPos, List<PieceView> defenders, Action onComplete)
     {
         SelectedPiece = null;
         ValidMoves.Clear();
         currentAnimation = BoardAnimationType.FireRingExplosion;
-        currentAnimationDurationMs = ExplosionDurationMs;
+        currentAnimationDurationMs = 1550;
         isAnimatingExplosion = true;
         animationStartTime = DateTime.Now;
-        explosionGridPos = gridPos;
+        explosionGridPos = edgeGridPos;
         blinkingFireRingPieces = defenders.Distinct().ToList();
-        animAttacker = null;
+        animAttacker = plane;
+        animFromGrid = new Point(fromX, fromY);
+        animToGrid = edgeGridPos;
         animCarriedPieces.Clear();
         animTargetPieces.Clear();
         animTargetKind = null;
-        animImpactProgress = 1.0f;
+        animImpactProgress = 0.46f;
         pendingPostExplosionAction = onComplete;
         StartBoardAnimation(isCombat: true);
         Invalidate();
@@ -1831,27 +1822,28 @@ public partial class BoardControl : UserControl
 
         if (currentAnimation == BoardAnimationType.HeroPromotion)
         {
+            indieParticles.RemoveAll(pt => pt.Shape == 1);
             foreach (var p in animHeroPromotedPieces)
             {
-                SpawnCombatBurst(new Point(p.X, p.Y), "ANH HÙNG!", Color.FromArgb(250, 204, 21), 4.5f, 18);
+                SpawnCombatBurst(new Point(p.X, p.Y), "ANH HÙNG!", Color.FromArgb(250, 204, 21), 16, includeSmoke: false);
             }
             vfxTimer.Start();
             return;
         }
 
         Point targetCell = explosionGridPos ?? animToGrid;
-        var (popup, accent, shake) = currentAnimation switch
+        var (popup, accent) = currentAnimation switch
         {
             BoardAnimationType.CommanderCheckExecution or BoardAnimationType.CommanderDuelShot =>
-                ("CHIẾU TƯỚNG!", Color.FromArgb(248, 113, 113), 7.5f),
+                ("CHIẾU TƯỚNG!", Color.FromArgb(248, 113, 113)),
             BoardAnimationType.AirForceBombing or BoardAnimationType.AirForceKamikaze =>
-                ("OANH TẠC!", Color.FromArgb(251, 146, 60), 6.5f),
-            BoardAnimationType.AntiAirIntercept =>
-                ("ĐÁNH CHẶN!", Color.FromArgb(56, 189, 248), 5.5f),
-            _ => ("TIÊU DIỆT!", Color.FromArgb(250, 204, 21), 5.2f)
+                ("OANH TẠC!", Color.FromArgb(251, 146, 60)),
+            BoardAnimationType.AntiAirIntercept or BoardAnimationType.FireRingExplosion =>
+                ("PHÒNG KHÔNG!", Color.FromArgb(56, 189, 248)),
+            _ => ("TIÊU DIỆT!", Color.FromArgb(250, 204, 21))
         };
 
-        SpawnCombatBurst(targetCell, popup, accent, shake, 22);
+        SpawnCombatBurst(targetCell, popup, accent, 22);
         vfxTimer.Start();
     }
 
@@ -1861,26 +1853,27 @@ public partial class BoardControl : UserControl
         for (int i = 0; i < count; i++)
         {
             float ang = (float)(vfxRng.NextDouble() * Math.PI * 2.0);
-            float spd = 18f + (float)vfxRng.NextDouble() * 34f;
+            float spd = 22f + (float)vfxRng.NextDouble() * 34f;
+            float offset = 8f + (float)vfxRng.NextDouble() * 8f;
             indieParticles.Add(new IndieParticle
             {
-                X = pt.X + (float)(vfxRng.NextDouble() * 12 - 6),
-                Y = pt.Y + (float)(vfxRng.NextDouble() * 12 - 6),
+                X = pt.X + MathF.Cos(ang) * offset,
+                Y = pt.Y + MathF.Sin(ang) * offset,
                 Vx = MathF.Cos(ang) * spd,
                 Vy = MathF.Sin(ang) * spd,
-                Size = 5f + (float)vfxRng.NextDouble() * 5f,
+                Size = 4.5f + (float)vfxRng.NextDouble() * 4.0f,
                 Life = 0.36f,
                 MaxLife = 0.36f,
                 Color = Color.FromArgb(215, 208, 188),
-                Shape = 1
+                Shape = 1,
+                DrawUnderPieces = true
             });
         }
     }
 
-    private void SpawnCombatBurst(Point gridPos, string? popupText, Color accent, float shake, int count)
+    private void SpawnCombatBurst(Point gridPos, string? popupText, Color accent, int count, bool includeSmoke = true)
     {
         var pt = GridToScreen(gridPos.X, gridPos.Y);
-        shakeIntensity = Math.Max(shakeIntensity, shake);
 
         shockwaves.Add(new ShockwaveRing
         {
@@ -1896,7 +1889,7 @@ public partial class BoardControl : UserControl
         {
             float ang = (float)(vfxRng.NextDouble() * Math.PI * 2.0);
             float spd = 45f + (float)vfxRng.NextDouble() * 135f;
-            int shape = i % 3 == 0 ? 1 : (i % 4 == 0 ? 2 : 0);
+            int shape = includeSmoke ? (i % 3 == 0 ? 1 : (i % 4 == 0 ? 2 : 0)) : (i % 2 == 0 ? 2 : 0);
             indieParticles.Add(new IndieParticle
             {
                 X = pt.X,
@@ -1926,6 +1919,19 @@ public partial class BoardControl : UserControl
         }
     }
 
+    private void DrawIndieVfxUnderPieces(Graphics g)
+    {
+        foreach (var pt in indieParticles)
+        {
+            if (!pt.DrawUnderPieces) continue;
+            float t = Math.Clamp(pt.Life / pt.MaxLife, 0f, 1f);
+            int alpha = Math.Clamp((int)(t * 150), 0, 255);
+            float sz = pt.Size * (1.35f - t * 0.35f);
+            using var brush = new SolidBrush(Color.FromArgb(alpha, pt.Color));
+            g.FillEllipse(brush, pt.X - sz * 0.5f, pt.Y - sz * 0.5f, sz, sz);
+        }
+    }
+
     private void DrawIndieVfx(Graphics g)
     {
         foreach (var sw in shockwaves)
@@ -1939,6 +1945,7 @@ public partial class BoardControl : UserControl
 
         foreach (var pt in indieParticles)
         {
+            if (pt.DrawUnderPieces) continue;
             float t = Math.Clamp(pt.Life / pt.MaxLife, 0f, 1f);
             int alpha = Math.Clamp((int)(t * 240), 0, 255);
             float sz = pt.Size * (pt.Shape == 1 ? (1.4f - t * 0.4f) : (0.5f + t * 0.5f));
@@ -2600,7 +2607,7 @@ public partial class BoardControl : UserControl
             if (move.AttackerDestroyed && targets.Count == 0)
             {
                 var defenders = GetEnemyAntiAirDefendersAt(attacker.Side, toX, toY);
-                StartExplosionAnimation(new Point(toX, toY), defenders, onComplete);
+                StartExplosionAnimation(attacker, fromX, fromY, new Point(toX, toY), defenders, onComplete);
                 return;
             }
             if (move.AttackerDestroyed && targets.Count > 0)
@@ -2765,9 +2772,10 @@ public partial class BoardControl : UserControl
 
     private void UpdateBoardMetrics()
     {
-        const int minMarginX = 35;
-        const int minMarginY = 30;
-        int cellSize = Math.Max(30, Math.Min((Width - minMarginX * 2) / (COLS - 1), (Height - minMarginY * 2) / (ROWS - 1)));
+        if (Width <= 0 || Height <= 0) return;
+        int minMarginX = Math.Clamp(Width / 18, 18, 35);
+        int minMarginY = Math.Clamp(Height / 20, 16, 30);
+        int cellSize = Math.Max(22, Math.Min((Width - minMarginX * 2) / (COLS - 1), (Height - minMarginY * 2) / (ROWS - 1)));
         cellWidth = cellSize;
         cellHeight = cellSize;
         marginX = Math.Max(minMarginX, (Width - (COLS - 1) * cellSize) / 2);
@@ -2802,14 +2810,6 @@ public partial class BoardControl : UserControl
         stackMiniIconHitboxes.Clear();
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-
-        var boardSavedState = g.Save();
-        if (shakeIntensity > 0.2f)
-        {
-            float sx = (float)(vfxRng.NextDouble() * 2 - 1) * shakeIntensity;
-            float sy = (float)(vfxRng.NextDouble() * 2 - 1) * shakeIntensity;
-            g.TranslateTransform(sx, sy);
-        }
 
         int gridW = (COLS - 1) * cellWidth;
         int gridH = (ROWS - 1) * cellHeight;
@@ -3018,6 +3018,9 @@ public partial class BoardControl : UserControl
             g.DrawEllipse(selectPen, spt.X - size / 2 - 3, spt.Y - size / 2 - 3, size + 6, size + 6);
         }
 
+        // 9.9. Khói bụi di chuyển vẽ bên dưới quân cờ để không che hình quân
+        DrawIndieVfxUnderPieces(g);
+
         // 10. Vẽ TẤT CẢ CÁC QUÂN CỜ CÒN SỐNG (Bao gồm hiệu ứng xếp chồng)
         float animProgress = isAnimatingExplosion
             ? Math.Clamp((float)((DateTime.Now - animationStartTime).TotalMilliseconds / currentAnimationDurationMs), 0f, 1f)
@@ -3026,6 +3029,7 @@ public partial class BoardControl : UserControl
         bool hideAnimAttacker = currentAnimation == BoardAnimationType.AirForceBombing ||
             currentAnimation == BoardAnimationType.AirForceOccupy ||
             currentAnimation == BoardAnimationType.AirForceKamikaze ||
+            currentAnimation == BoardAnimationType.FireRingExplosion ||
             currentAnimation == BoardAnimationType.UnitMove ||
             currentAnimation == BoardAnimationType.UnitOccupyCapture;
         bool hideImpactedTargets = isAnimatingExplosion && animProgress >= animImpactProgress && animTargetPieces.Count > 0;
@@ -3086,7 +3090,7 @@ public partial class BoardControl : UserControl
         {
             if (currentAnimation == BoardAnimationType.FireRingExplosion && explosionGridPos.HasValue)
             {
-                DrawExplosion2D(g, explosionGridPos.Value, animProgress);
+                DrawFireRingShootDown2D(g, animAttacker, animFromGrid, explosionGridPos.Value, blinkingFireRingPieces, animProgress);
             }
             else if (currentAnimation == BoardAnimationType.AirForceBombing && animAttacker != null)
             {
@@ -3132,8 +3136,6 @@ public partial class BoardControl : UserControl
 
         // 10.6. Hiệu ứng Indie VFX (hạt lửa, sóng xung kích, chữ nổi chiến đấu)
         DrawIndieVfx(g);
-
-        g.Restore(boardSavedState);
 
         // 11. Vẽ TÊN QUÂN CỜ KHI RÊ CHUỘT (HOVER TOOLTIP BADGE)
         if (hoverGrid.HasValue)
@@ -3344,6 +3346,38 @@ public partial class BoardControl : UserControl
             int size = (int)(Math.Min(cellWidth, cellHeight) * 0.86);
             var rect = new Rectangle((int)curX - size / 2, (int)curY - size / 2, size, size);
             plane.DrawWithSkin(g, rect, GetSkinForSide(plane.Side));
+        }
+
+        // Nếu bị bắn hỗ trợ bởi đơn vị giữ vành đai lửa khác (không phải chính mục tiêu cảm tử), vẽ đạn phòng không bắn vào máy bay
+        if (progress >= 0.14f && progress <= 0.38f)
+        {
+            float fireT = Math.Clamp((progress - 0.14f) / 0.24f, 0f, 1f);
+            foreach (var defender in blinkingFireRingPieces)
+            {
+                if (animTargetPieces.Contains(defender)) continue;
+                var pDef = GridToScreen(defender.X, defender.Y);
+                if (defender.Kind == PieceKind.Rocket)
+                {
+                    float ddx = pTo.X - pDef.X;
+                    float ddy = pTo.Y - pDef.Y;
+                    float dist = MathF.Sqrt(ddx * ddx + ddy * ddy);
+                    DrawMissileTrail(g, pDef, pTo, fireT, Math.Max(26f, dist * 0.24f), Color.FromArgb(235, 240, 248, 255));
+                }
+                else if (defender.Kind == PieceKind.Warship)
+                {
+                    float ddx = pTo.X - pDef.X;
+                    float ddy = pTo.Y - pDef.Y;
+                    float dist = MathF.Sqrt(ddx * ddx + ddy * ddy);
+                    float nx = dist > 0.001f ? -ddy / dist : 0f;
+                    float ny = dist > 0.001f ? ddx / dist : 0f;
+                    DrawTracerBurst(g, new PointF(pDef.X + nx * 4f, pDef.Y + ny * 4f), pTo, fireT, 4, Color.FromArgb(120, 230, 255));
+                    DrawTracerBurst(g, new PointF(pDef.X - nx * 4f, pDef.Y - ny * 4f), pTo, fireT, 4, Color.FromArgb(255, 220, 70));
+                }
+                else
+                {
+                    DrawTracerBurst(g, pDef, pTo, fireT, 5, Color.FromArgb(255, 220, 70));
+                }
+            }
         }
 
         // 0.28 -> 1.0: Vụ nổ cảm tử 2D tại mục tiêu

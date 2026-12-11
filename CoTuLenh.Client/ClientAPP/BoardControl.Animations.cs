@@ -902,6 +902,98 @@ public partial class BoardControl
         }
     }
 
+    private void DrawFireRingShootDown2D(Graphics g, PieceView? plane, Point fromGrid, Point edgeGrid, List<PieceView> defenders, float progress)
+    {
+        var pFrom = GridToScreen(fromGrid.X, fromGrid.Y);
+        var pEdge = GridToScreen(edgeGrid.X, edgeGrid.Y);
+        float baseSize = Math.Min(cellWidth, cellHeight);
+
+        // 1. Máy bay bay từ ô xuất phát đến rìa vành đai lửa (0.00 -> 0.46)
+        if (progress <= 0.46f)
+        {
+            float tFly = EaseOut(Math.Clamp(progress / 0.34f, 0f, 1f));
+            float curX = pFrom.X + (pEdge.X - pFrom.X) * tFly;
+            float curY = pFrom.Y + (pEdge.Y - pFrom.Y) * tFly;
+
+            using (var pathPen = new Pen(Color.FromArgb(135, 248, 113, 113), 2.0f) { DashStyle = DashStyle.Dash })
+            {
+                g.DrawLine(pathPen, pFrom, new PointF(curX, curY));
+            }
+
+            float scale = 1.08f;
+            if (progress > 0.34f)
+            {
+                // Khi chạm vành đai lửa, máy bay chao đảo nhẹ trước khi phát nổ
+                float hitT = Math.Clamp((progress - 0.34f) / 0.12f, 0f, 1f);
+                curX += MathF.Sin(hitT * 42f) * 3.5f;
+                curY += MathF.Cos(hitT * 36f) * 2.5f;
+                scale = 1.08f - 0.18f * hitT;
+            }
+
+            if (plane != null)
+            {
+                int size = Math.Max(20, (int)(baseSize * 0.86f * scale));
+                using (var shadowBrush = new SolidBrush(Color.FromArgb(80, 0, 0, 0)))
+                {
+                    g.FillEllipse(shadowBrush, curX - size * 0.42f + 4f, curY - size * 0.42f + 8f, size * 0.84f, size * 0.84f);
+                }
+                var rect = new Rectangle((int)(curX - size / 2f), (int)(curY - size / 2f), size, size);
+                plane.DrawWithSkin(g, rect, GetSkinForSide(plane.Side));
+            }
+        }
+
+        // 2. Ngay khi máy bay chạm vành đai lửa (0.24 -> 0.48), các đơn vị giữ vành đai lửa đồng loạt khai hỏa bắn rơi máy bay
+        if (progress >= 0.24f && progress <= 0.48f)
+        {
+            float fireT = Math.Clamp((progress - 0.24f) / 0.24f, 0f, 1f);
+            foreach (var defender in defenders)
+            {
+                var pDef = GridToScreen(defender.X, defender.Y);
+                float dx = pEdge.X - pDef.X;
+                float dy = pEdge.Y - pDef.Y;
+                float dist = MathF.Sqrt(dx * dx + dy * dy);
+
+                if (defender.Kind == PieceKind.Rocket)
+                {
+                    DrawMissileTrail(g, pDef, pEdge, fireT, Math.Max(28f, dist * 0.26f), Color.FromArgb(235, 240, 248, 255));
+                }
+                else if (defender.Kind == PieceKind.Warship)
+                {
+                    float nx = dist > 0.001f ? -dy / dist : 0f;
+                    float ny = dist > 0.001f ? dx / dist : 0f;
+                    DrawTracerBurst(g, new PointF(pDef.X + nx * 4f, pDef.Y + ny * 4f), pEdge, fireT, 4, Color.FromArgb(120, 230, 255));
+                    DrawTracerBurst(g, new PointF(pDef.X - nx * 4f, pDef.Y - ny * 4f), pEdge, fireT, 4, Color.FromArgb(255, 220, 70));
+                }
+                else
+                {
+                    DrawTracerBurst(g, pDef, pEdge, fireT, 5, Color.FromArgb(255, 220, 70));
+                }
+            }
+        }
+
+        // 3. Cụm đạn nổ cao xạ (flak) quanh ô rìa vành đai lửa (0.32 -> 0.68)
+        if (progress >= 0.32f && progress <= 0.68f)
+        {
+            float flakT = Math.Clamp((progress - 0.32f) / 0.36f, 0f, 1f);
+            DrawFlakCloud(g, new PointF(pEdge.X - 14f, pEdge.Y - 12f), baseSize, flakT);
+            DrawFlakCloud(g, new PointF(pEdge.X + 15f, pEdge.Y - 6f), baseSize, Math.Max(0f, flakT - 0.15f));
+            DrawFlakCloud(g, new PointF(pEdge.X + 2f, pEdge.Y + 13f), baseSize, Math.Max(0f, flakT - 0.25f));
+        }
+
+        // 4. Vụ nổ bắn hạ máy bay tại rìa vành đai lửa (0.46 -> 1.00)
+        if (progress >= 0.46f)
+        {
+            float expProg = Math.Clamp((progress - 0.46f) / 0.54f, 0f, 1f);
+            string label = defenders.FirstOrDefault()?.Kind switch
+            {
+                PieceKind.Rocket => "TÊN LỬA BẮN HẠ!",
+                PieceKind.Warship => "HẠM TÀU BẮN HẠ!",
+                _ => "VÀNH ĐAI LỬA BẮN HẠ!"
+            };
+            DrawExplosion2D(g, edgeGrid, expProg, label);
+        }
+    }
+
     private void StartHeroPromotionAnimation(List<PieceView> promotedPieces, Action onComplete)
     {
         SelectedPiece = null;

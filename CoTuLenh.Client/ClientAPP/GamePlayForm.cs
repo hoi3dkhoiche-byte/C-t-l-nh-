@@ -51,6 +51,8 @@ public partial class GamePlayForm : BaseForm
         InitializeComponent();
         this.Load += GamePlayForm_Load;
         this.FormClosed += GamePlayForm_FormClosed;
+        this.Resize += (_, _) => LayoutSidePanels();
+        pnlRight.Resize += (_, _) => LayoutRightPanelControls();
 
         board.IsOnlineMode = _isOnline;
         board.PlayerSide = _myColor;
@@ -82,6 +84,7 @@ public partial class GamePlayForm : BaseForm
     private void GamePlayForm_Load(object? sender, EventArgs e)
     {
         BgmService.Stop();
+        LobbyForm.ActiveInstance?.LockForBattle(this);
         var me = SessionService.Instance.CurrentUser;
         if (me != null && !RankProgressionTracker.HasPending)
         {
@@ -194,11 +197,99 @@ public partial class GamePlayForm : BaseForm
             AddChatLine("[Dàn trận] Đã hoàn tác bước dàn trận.");
         };
 
+        ApplyResponsiveWindowSize();
+        LayoutSidePanels();
         UpdatePlayerPanels();
         UpdateTurnDisplay();
         UpdateScores();
         UpdateTimerLabels();
         gameTimer.Start();
+    }
+
+    private void ApplyResponsiveWindowSize()
+    {
+        var wa = Screen.FromControl(this).WorkingArea;
+        int targetW = Math.Min(wa.Width, Math.Clamp((int)(wa.Width * 0.92), 840, 1400));
+        int targetH = Math.Min(wa.Height, Math.Clamp((int)(wa.Height * 0.94), 560, 960));
+        Size = new Size(targetW, targetH);
+        Location = new Point(
+            wa.Left + Math.Max(0, (wa.Width - Width) / 2),
+            wa.Top + Math.Max(0, (wa.Height - Height) / 2));
+    }
+
+    private void LayoutSidePanels()
+    {
+        if (ClientSize.Width <= 0 || ClientSize.Height <= 0 || WindowState == FormWindowState.Minimized) return;
+
+        int sideW = Math.Clamp((int)(ClientSize.Width * 0.215f), 205, 285);
+        pnlLeft.Width = sideW;
+        pnlRight.Width = sideW;
+
+        int leftInnerW = Math.Max(150, pnlLeft.ClientSize.Width - 18);
+        lblDeploymentInfo.Width = leftInnerW;
+        btnEndDeployment.Width = leftInnerW;
+        btnUndoDeployment.Width = leftInnerW;
+
+        LayoutRightPanelControls();
+    }
+
+    private void LayoutRightPanelControls()
+    {
+        if (pnlRight.ClientSize.Width <= 0 || pnlRight.ClientSize.Height <= 0) return;
+
+        int pad = 10;
+        int innerW = Math.Max(150, pnlRight.ClientSize.Width - pad * 2);
+        int bottomY = pnlRight.ClientSize.Height - pad;
+
+        if (btnToggleBot != null && lblMatchTimer != null)
+        {
+            btnToggleBot.SetBounds(pad, bottomY - 34, innerW, 34);
+            bottomY -= 38;
+            lblMatchTimer.SetBounds(pad, bottomY - 26, innerW, 26);
+            bottomY -= 32;
+        }
+
+        btnLeave.SetBounds(pad, bottomY - 34, innerW, 34);
+        bottomY -= 40;
+
+        int halfW = (innerW - 8) / 2;
+        btnDraw.SetBounds(pad, bottomY - 34, halfW, 34);
+        btnSurrender.SetBounds(pad + halfW + 8, bottomY - 34, innerW - halfW - 8, 34);
+        bottomY -= 42;
+
+        int sendW = 58;
+        int chatInputH = 26;
+        int chatInputY = bottomY - chatInputH;
+        txtChat.SetBounds(pad, chatInputY, Math.Max(80, innerW - sendW - 6), chatInputH);
+        btnSend.SetBounds(pad + innerW - sendW, chatInputY - 1, sendW, 28);
+
+        int topY = pad;
+        int availableListSpace = Math.Max(150, chatInputY - 8 - topY);
+        int titleH = 20;
+        int gap = 8;
+        int listTotalH = Math.Max(96, availableListSpace - titleH * 2 - gap * 3);
+        int logH = Math.Max(48, (int)(listTotalH * 0.52f));
+        int chatH = Math.Max(48, listTotalH - logH);
+
+        lblLogTitle.Location = new Point(pad, topY);
+        lstMoveLog.SetBounds(pad, topY + titleH + 2, innerW, logH);
+
+        int chatTitleY = lstMoveLog.Bottom + gap;
+        lblChatTitle.Location = new Point(pad, chatTitleY);
+        lstChat.SetBounds(pad, chatTitleY + titleH + 2, innerW, chatH);
+    }
+
+    private static void ReturnToLobbyWindow()
+    {
+        var lobby = LobbyForm.ActiveInstance;
+        if (lobby != null)
+        {
+            lobby.UnlockFromBattle();
+        }
+        else
+        {
+            LobbyForm.ShowOrActivate(refreshState: true);
+        }
     }
 
     private void SubscribeOnlineEvents()
@@ -574,7 +665,7 @@ public partial class GamePlayForm : BaseForm
             );
 
             this.FormClosed -= GamePlayForm_FormClosed;
-            new LobbyForm().Show();
+            ReturnToLobbyWindow();
             this.Close();
         });
     }
@@ -595,7 +686,7 @@ public partial class GamePlayForm : BaseForm
             }
         }
 
-        new LobbyForm().Show();
+        ReturnToLobbyWindow();
     }
 
     private void UpdatePlayerPanels()
@@ -977,7 +1068,7 @@ public partial class GamePlayForm : BaseForm
         MessageBox.Show(this, msg, title, MessageBoxButtons.OK, isVictory ? MessageBoxIcon.Information : MessageBoxIcon.Exclamation);
 
         this.FormClosed -= GamePlayForm_FormClosed;
-        new LobbyForm().Show();
+        ReturnToLobbyWindow();
         this.Close();
     }
 
@@ -1017,7 +1108,7 @@ public partial class GamePlayForm : BaseForm
             gameTimer.Stop();
             ShowInfo("Ván tập luyện kết thúc Hoà!");
             this.FormClosed -= GamePlayForm_FormClosed;
-            new LobbyForm().Show();
+            ReturnToLobbyWindow();
             this.Close();
         }
     }
@@ -1055,7 +1146,7 @@ public partial class GamePlayForm : BaseForm
             _matchFinished = true;
             gameTimer.Stop();
             this.FormClosed -= GamePlayForm_FormClosed;
-            new LobbyForm().Show();
+            ReturnToLobbyWindow();
             this.Close();
         }
     }
@@ -1076,7 +1167,7 @@ public partial class GamePlayForm : BaseForm
 
         ShowInfo("Bạn đã rời trận đấu (bị xử thua theo luật máy chủ).");
         this.FormClosed -= GamePlayForm_FormClosed;
-        new LobbyForm().Show();
+        ReturnToLobbyWindow();
         this.Close();
     }
 }

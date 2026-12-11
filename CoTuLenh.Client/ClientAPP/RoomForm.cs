@@ -498,7 +498,7 @@ public partial class RoomForm : BaseForm
             await RealtimeService.Instance.LeaveRoomAsync(_room.RoomCode);
         }
 
-        new LobbyForm().Show();
+        LobbyForm.ShowOrActivate();
         this.FormClosed -= RoomForm_FormClosed;
         this.Close();
     }
@@ -513,6 +513,6 @@ public partial class RoomForm : BaseForm
         {
             await RealtimeService.Instance.LeaveRoomAsync(_room.RoomCode);
         }
-        new LobbyForm().Show();
+        LobbyForm.ShowOrActivate();
     }
 }

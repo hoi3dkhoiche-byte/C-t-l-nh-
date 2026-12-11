@@ -312,7 +312,8 @@ partial class GamePlayForm
         Controls.Add(board);
         Controls.Add(pnlRight);
         Controls.Add(pnlLeft);
-        MinimumSize = new Size(1050, 700);
+        MinimumSize = new Size(840, 560);
+        StartPosition = FormStartPosition.CenterScreen;
         Text = "Cờ Tư Lệnh Online - Bàn Cờ Thi Đấu";
 
         pnlLeft.ResumeLayout(false);
