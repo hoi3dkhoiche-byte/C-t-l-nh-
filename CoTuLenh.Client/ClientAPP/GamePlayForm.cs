@@ -84,6 +84,7 @@ public partial class GamePlayForm : BaseForm
     private void GamePlayForm_Load(object? sender, EventArgs e)
     {
         BgmService.Stop();
+        SfxService.PlayBattleStart();
         LobbyForm.ActiveInstance?.LockForBattle(this);
         var me = SessionService.Instance.CurrentUser;
         if (me != null && !RankProgressionTracker.HasPending)
@@ -197,6 +198,9 @@ public partial class GamePlayForm : BaseForm
             AddChatLine("[Dàn trận] Đã hoàn tác bước dàn trận.");
         };
 
+        BattlefieldTheme.MarkCustomSfx(btnSurrender);
+        BattlefieldTheme.MarkCustomSfx(btnLeave);
+
         ApplyResponsiveWindowSize();
         LayoutSidePanels();
         UpdatePlayerPanels();
@@ -281,6 +285,7 @@ public partial class GamePlayForm : BaseForm
 
     private static void ReturnToLobbyWindow()
     {
+        SfxService.StopMatchResultAudio();
         var lobby = LobbyForm.ActiveInstance;
         if (lobby != null)
         {
@@ -354,7 +359,11 @@ public partial class GamePlayForm : BaseForm
 
     private void HandleChatRejected(string reasonText)
     {
-        RunOnUi(() => AddChatLine($"[Hệ thống] {reasonText}"));
+        RunOnUi(() =>
+        {
+            SfxService.PlayError();
+            AddChatLine($"[Hệ thống] {reasonText}");
+        });
     }
 
     private async void Board_OnMoveRequested(MoveRequest request)
@@ -526,6 +535,7 @@ public partial class GamePlayForm : BaseForm
     {
         RunOnUi(() =>
         {
+            SfxService.PlayError();
             board.ClearMoveSelection();
             string reasonVi = ev.Reason switch
             {
@@ -604,7 +614,11 @@ public partial class GamePlayForm : BaseForm
 
     private void HandleSocketError(SocketErrorEvent err)
     {
-        RunOnUi(() => AddChatLine($"[Lỗi máy chủ] {err.Message} ({err.Code})"));
+        RunOnUi(() =>
+        {
+            SfxService.PlayError();
+            AddChatLine($"[Lỗi máy chủ] {err.Message} ({err.Code})");
+        });
     }
 
     private void HandleServerGameOver(GameOverEvent ev)
@@ -627,21 +641,41 @@ public partial class GamePlayForm : BaseForm
                 ? (ev.EloChange?.Red ?? 0)
                 : (ev.EloChange?.Blue ?? 0);
 
-            string reasonVi = ev.Reason switch
+            (MatchEndReason reasonKind, string reasonTitle, string reasonVi) = ev.Reason switch
             {
-                "commander_captured" => isVictory
-                    ? "Tư Lệnh đối phương đã bị tiêu diệt!"
-                    : "Tư Lệnh phe bạn đã bị tiêu diệt!",
-                "no_legal_moves" => isVictory
-                    ? "Đối phương không còn nước đi hợp lệ!"
-                    : "Phe bạn không còn nước đi hợp lệ!",
-                "opponent_left" => isVictory
-                    ? "Đối thủ đã rời trận / đầu hàng!"
-                    : "Bạn đã rời khỏi trận đấu!",
-                "disconnect_timeout" => isVictory
-                    ? "Đối thủ mất kết nối quá thời gian quy định!"
-                    : "Bạn mất kết nối quá thời gian quy định!",
-                _ => $"Kết thúc ván đấu ({ev.Reason})"
+                "commander_captured" => (
+                    MatchEndReason.CommanderCaptured,
+                    "TIÊU DIỆT TƯ LỆNH",
+                    isVictory
+                        ? "Tư Lệnh đối phương đã bị tiêu diệt!"
+                        : "Tư Lệnh phe bạn đã bị tiêu diệt!"
+                ),
+                "no_legal_moves" => (
+                    MatchEndReason.NoLegalMoves,
+                    "KHÔNG CÒN NƯỚC ĐI",
+                    isVictory
+                        ? "Đối phương không còn nước đi hợp lệ!"
+                        : "Phe bạn không còn nước đi hợp lệ!"
+                ),
+                "opponent_left" => (
+                    MatchEndReason.SurrenderOrLeft,
+                    "RỜI TRẬN / ĐẦU HÀNG",
+                    isVictory
+                        ? "Đối thủ đã rời trận hoặc đầu hàng!"
+                        : "Bạn đã rời khỏi trận đấu!"
+                ),
+                "disconnect_timeout" => (
+                    MatchEndReason.DisconnectTimeout,
+                    "MẤT KẾT NỐI QUÁ HẠN",
+                    isVictory
+                        ? "Đối thủ mất kết nối quá thời gian quy định!"
+                        : "Bạn mất kết nối quá thời gian quy định!"
+                ),
+                _ => (
+                    MatchEndReason.Other,
+                    "KẾT THÚC VÁN ĐẤU",
+                    $"Kết thúc ván đấu ({ev.Reason})"
+                )
             };
 
             var refreshedUser = await AuthService.GetMeAsync();
@@ -650,23 +684,24 @@ public partial class GamePlayForm : BaseForm
                 SessionService.Instance.SetCurrentUser(refreshedUser, SessionService.Instance.Token);
             }
 
-            string title = isDraw ? "HÒA TRẬN!" : (isVictory ? "CHIẾN THẮNG!" : "THẤT BẠI!");
-            string outcomeText = isDraw ? "Hòa!" : (isVictory ? "Bạn đã chiến thắng!" : "Bạn đã thua!");
-            string msg = $"{reasonVi}\n\n" +
-                         $"Kết quả: {outcomeText}\n" +
-                         $"Biến động ELO: {(myEloDelta >= 0 ? "+" : "")}{myEloDelta}";
+            var (oldRank, newRank) = await ConsumeOnlineRankChangeAsync(refreshedUser);
 
-            MessageBox.Show(
-                this,
-                msg,
-                title,
-                MessageBoxButtons.OK,
-                isVictory ? MessageBoxIcon.Information : MessageBoxIcon.Exclamation
-            );
+            MatchOutcome outcome = isDraw
+                ? MatchOutcome.Draw
+                : (isVictory ? MatchOutcome.Victory : MatchOutcome.Defeat);
 
-            this.FormClosed -= GamePlayForm_FormClosed;
-            ReturnToLobbyWindow();
-            this.Close();
+            ShowMatchResultAndExit(new MatchResultInfo
+            {
+                Outcome = outcome,
+                Reason = reasonKind,
+                ReasonTitle = reasonTitle,
+                ReasonDetail = reasonVi,
+                ModeLabel = "TRẬN ĐẤU ONLINE",
+                EloDelta = myEloDelta,
+                CurrentElo = refreshedUser?.EloRating ?? SessionService.Instance.CurrentUser?.EloRating,
+                OldRank = oldRank,
+                NewRank = newRank
+            });
         });
     }
 
@@ -763,15 +798,30 @@ public partial class GamePlayForm : BaseForm
             int blueScore = board.Pieces.Where(p => p.Side == "blue" && p.IsAlive).Sum(p => p.Score);
             if (redScore > blueScore)
             {
-                EndOfflineGame(true, $"Hết 30 phút Tấn công tổng lực! Phe Đỏ thắng điểm ({redScore}đ vs {blueScore}đ).");
+                EndOfflineGame(
+                    MatchOutcome.Victory,
+                    MatchEndReason.TimeExpired,
+                    "HẾT GIỜ TỔNG LỰC",
+                    $"Hết 30 phút Tấn công tổng lực! Phe Đỏ thắng điểm ({redScore}đ vs {blueScore}đ).",
+                    $"Điểm lực lượng: Đỏ {redScore}đ - Xanh {blueScore}đ");
             }
             else if (blueScore > redScore)
             {
-                EndOfflineGame(false, $"Hết 30 phút Tấn công tổng lực! Phe Xanh thắng điểm ({blueScore}đ vs {redScore}đ).");
+                EndOfflineGame(
+                    MatchOutcome.Defeat,
+                    MatchEndReason.TimeExpired,
+                    "HẾT GIỜ TỔNG LỰC",
+                    $"Hết 30 phút Tấn công tổng lực! Phe Xanh thắng điểm ({blueScore}đ vs {redScore}đ).",
+                    $"Điểm lực lượng: Đỏ {redScore}đ - Xanh {blueScore}đ");
             }
             else
             {
-                EndOfflineGame(true, $"Hết 30 phút Tấn công tổng lực! Hai bên hòa điểm ({redScore}đ - {blueScore}đ).");
+                EndOfflineGame(
+                    MatchOutcome.Draw,
+                    MatchEndReason.TimeExpired,
+                    "HẾT GIỜ TỔNG LỰC",
+                    $"Hết 30 phút Tấn công tổng lực! Hai bên hòa điểm ({redScore}đ - {blueScore}đ).",
+                    $"Điểm lực lượng: Đỏ {redScore}đ - Xanh {blueScore}đ");
             }
             return;
         }
@@ -872,7 +922,12 @@ public partial class GamePlayForm : BaseForm
         {
             int redTotal = board.Pieces.Where(p => p.Side == "red" && p.IsAlive).Sum(p => p.Score) + 50;
             int blueTotal = board.Pieces.Where(p => p.Side == "blue" && p.IsAlive).Sum(p => p.Score);
-            EndOfflineGame(true, $"Tư Lệnh đối phương đã bị tiêu diệt! (+50đ chiến thuật)\nTổng điểm: Đỏ {redTotal}đ - Xanh {blueTotal}đ");
+            EndOfflineGame(
+                MatchOutcome.Victory,
+                MatchEndReason.CommanderCaptured,
+                "TIÊU DIỆT TƯ LỆNH",
+                "Tư Lệnh đối phương đã bị tiêu diệt! (+50đ chiến thuật)",
+                $"Tổng điểm: Đỏ {redTotal}đ - Xanh {blueTotal}đ");
             return;
         }
 
@@ -881,7 +936,12 @@ public partial class GamePlayForm : BaseForm
         {
             int redTotal = board.Pieces.Where(p => p.Side == "red" && p.IsAlive).Sum(p => p.Score);
             int blueTotal = board.Pieces.Where(p => p.Side == "blue" && p.IsAlive).Sum(p => p.Score) + 50;
-            EndOfflineGame(false, $"Tư Lệnh phe bạn đã bị tiêu diệt! (+50đ chiến thuật cho Xanh)\nTổng điểm: Đỏ {redTotal}đ - Xanh {blueTotal}đ");
+            EndOfflineGame(
+                MatchOutcome.Defeat,
+                MatchEndReason.CommanderCaptured,
+                "TIÊU DIỆT TƯ LỆNH",
+                "Tư Lệnh phe bạn đã bị tiêu diệt! (+50đ chiến thuật cho Xanh)",
+                $"Tổng điểm: Đỏ {redTotal}đ - Xanh {blueTotal}đ");
             return;
         }
 
@@ -954,7 +1014,12 @@ public partial class GamePlayForm : BaseForm
         {
             int redTotal = board.Pieces.Where(p => p.Side == "red" && p.IsAlive).Sum(p => p.Score) + 50;
             int blueTotal = board.Pieces.Where(p => p.Side == "blue" && p.IsAlive).Sum(p => p.Score);
-            EndOfflineGame(true, $"Tư Lệnh đối phương đã bị tiêu diệt! (+50đ chiến thuật)\nTổng điểm: Đỏ {redTotal}đ - Xanh {blueTotal}đ");
+            EndOfflineGame(
+                MatchOutcome.Victory,
+                MatchEndReason.CommanderCaptured,
+                "TIÊU DIỆT TƯ LỆNH",
+                "Tư Lệnh đối phương đã bị tiêu diệt! (+50đ chiến thuật)",
+                $"Tổng điểm: Đỏ {redTotal}đ - Xanh {blueTotal}đ");
             return;
         }
 
@@ -963,7 +1028,12 @@ public partial class GamePlayForm : BaseForm
         {
             int redTotal = board.Pieces.Where(p => p.Side == "red" && p.IsAlive).Sum(p => p.Score);
             int blueTotal = board.Pieces.Where(p => p.Side == "blue" && p.IsAlive).Sum(p => p.Score) + 50;
-            EndOfflineGame(false, $"Tư Lệnh phe bạn đã bị tiêu diệt! (+50đ chiến thuật cho Xanh)\nTổng điểm: Đỏ {redTotal}đ - Xanh {blueTotal}đ");
+            EndOfflineGame(
+                MatchOutcome.Defeat,
+                MatchEndReason.CommanderCaptured,
+                "TIÊU DIỆT TƯ LỆNH",
+                "Tư Lệnh phe bạn đã bị tiêu diệt! (+50đ chiến thuật cho Xanh)",
+                $"Tổng điểm: Đỏ {redTotal}đ - Xanh {blueTotal}đ");
             return;
         }
 
@@ -985,7 +1055,12 @@ public partial class GamePlayForm : BaseForm
 
         if (allMovable.Count == 0)
         {
-            EndOfflineGame(true, "Đối phương không còn nước đi hợp lệ!");
+            EndOfflineGame(
+                MatchOutcome.Victory,
+                MatchEndReason.NoLegalMoves,
+                "KHÔNG CÒN NƯỚC ĐI",
+                "Đối phương không còn nước đi hợp lệ!",
+                "Kết quả tập luyện: Phe Đỏ thắng!");
             return;
         }
 
@@ -1057,19 +1132,42 @@ public partial class GamePlayForm : BaseForm
         }
     }
 
-    private void EndOfflineGame(bool isVictory, string reason)
+    private void ShowMatchResultAndExit(MatchResultInfo info)
     {
-        if (_matchFinished) return;
-        _matchFinished = true;
         gameTimer.Stop();
-
-        string title = isVictory ? "CHIẾN THẮNG!" : "THẤT BẠI!";
-        string msg = $"{reason}\n\nKết quả tập luyện: {(isVictory ? "Phe Đỏ thắng!" : "Phe Xanh thắng!")}";
-        MessageBox.Show(this, msg, title, MessageBoxButtons.OK, isVictory ? MessageBoxIcon.Information : MessageBoxIcon.Exclamation);
+        using (var resultForm = new MatchResultForm(info))
+        {
+            resultForm.ShowDialog(this);
+        }
 
         this.FormClosed -= GamePlayForm_FormClosed;
         ReturnToLobbyWindow();
         this.Close();
+    }
+
+    private void EndOfflineGame(MatchOutcome outcome, MatchEndReason reason, string reasonTitle, string reasonDetail, string? extraSummary = null)
+    {
+        if (_matchFinished) return;
+        _matchFinished = true;
+        SfxService.PlayMatchQuitOrDeny();
+        gameTimer.Stop();
+
+        string defaultSummary = outcome switch
+        {
+            MatchOutcome.Victory => "Kết quả tập luyện: Phe Đỏ thắng!",
+            MatchOutcome.Defeat => "Kết quả tập luyện: Phe Xanh thắng!",
+            _ => "Kết quả tập luyện: Hòa trận!"
+        };
+
+        ShowMatchResultAndExit(new MatchResultInfo
+        {
+            Outcome = outcome,
+            Reason = reason,
+            ReasonTitle = reasonTitle,
+            ReasonDetail = reasonDetail,
+            ModeLabel = "TẬP LUYỆN OFFLINE",
+            ExtraSummary = extraSummary ?? defaultSummary
+        });
     }
 
     private async void btnSend_Click(object? sender, EventArgs e)
@@ -1104,12 +1202,12 @@ public partial class GamePlayForm : BaseForm
 
         if (Confirm("Bạn có muốn kết thúc ván tập luyện với kết quả Hoà?"))
         {
-            _matchFinished = true;
-            gameTimer.Stop();
-            ShowInfo("Ván tập luyện kết thúc Hoà!");
-            this.FormClosed -= GamePlayForm_FormClosed;
-            ReturnToLobbyWindow();
-            this.Close();
+            EndOfflineGame(
+                MatchOutcome.Draw,
+                MatchEndReason.DrawAgreement,
+                "THỎA THUẬN HÒA",
+                "Hai bên đã đồng ý kết thúc ván tập luyện với kết quả hòa.",
+                "Kết quả tập luyện: Hòa trận!");
         }
     }
 
@@ -1126,7 +1224,13 @@ public partial class GamePlayForm : BaseForm
 
         if (Confirm("Bạn có chắc chắn muốn ĐẦU HÀNG ván tập luyện này?"))
         {
-            EndOfflineGame(false, "Bạn đã đầu hàng ván đấu.");
+            SfxService.PlayMatchQuitOrDeny();
+            EndOfflineGame(
+                MatchOutcome.Defeat,
+                MatchEndReason.SurrenderOrLeft,
+                "ĐẦU HÀNG",
+                "Bạn đã đầu hàng ván tập luyện này.",
+                "Kết quả tập luyện: Phe Xanh thắng!");
         }
     }
 
@@ -1143,6 +1247,7 @@ public partial class GamePlayForm : BaseForm
 
         if (Confirm("Bạn có muốn thoát ván tập luyện?"))
         {
+            SfxService.PlayMatchQuitOrDeny();
             _matchFinished = true;
             gameTimer.Stop();
             this.FormClosed -= GamePlayForm_FormClosed;
@@ -1151,13 +1256,56 @@ public partial class GamePlayForm : BaseForm
         }
     }
 
+    private static async Task<(RankInfo? OldRank, RankInfo? NewRank)> ConsumeOnlineRankChangeAsync(UserModel? refreshedUser)
+    {
+        if (refreshedUser == null || !RankProgressionTracker.HasPending)
+        {
+            return (null, null);
+        }
+
+        var pending = RankProgressionTracker.PeekPending();
+        int? eliteTopPos = null;
+        if (refreshedUser.EloRating >= 1451 || pending?.Tier == RankTier.ThongLinh)
+        {
+            try
+            {
+                var board = await GameApiService.Instance.GetLeaderboardAsync();
+                var elites = board
+                    .Where(u => u.EloRating >= 1451)
+                    .OrderByDescending(u => u.EloRating)
+                    .ToList();
+                int eliteIdx = elites.FindIndex(u =>
+                    u.Id == refreshedUser.Id ||
+                    string.Equals(u.Username, refreshedUser.Username, StringComparison.OrdinalIgnoreCase));
+                if (eliteIdx >= 0 && eliteIdx < 10)
+                {
+                    eliteTopPos = eliteIdx + 1;
+                }
+            }
+            catch
+            {
+                // Fallback to ELO-based resolution when leaderboard is unavailable
+            }
+        }
+
+        var newRank = RankSystem.Resolve(refreshedUser.EloRating, eliteTopPos);
+        if (RankProgressionTracker.ConsumeRankChangeIfAny(newRank, out var oldRank) && oldRank != null)
+        {
+            return (oldRank, newRank);
+        }
+
+        return (null, null);
+    }
+
     private async Task LeaveOnlineMatchAsync()
     {
         if (_matchFinished) return;
         _matchFinished = true;
+        SfxService.PlayMatchQuitOrDeny();
         gameTimer.Stop();
         UnsubscribeOnlineEvents();
 
+        int? eloBefore = SessionService.Instance.CurrentUser?.EloRating;
         await RealtimeService.Instance.LeaveRoomAsync(_room.RoomCode);
         var refreshed = await AuthService.GetMeAsync();
         if (refreshed != null)
@@ -1165,9 +1313,20 @@ public partial class GamePlayForm : BaseForm
             SessionService.Instance.SetCurrentUser(refreshed, SessionService.Instance.Token);
         }
 
-        ShowInfo("Bạn đã rời trận đấu (bị xử thua theo luật máy chủ).");
-        this.FormClosed -= GamePlayForm_FormClosed;
-        ReturnToLobbyWindow();
-        this.Close();
+        var (oldRank, newRank) = await ConsumeOnlineRankChangeAsync(refreshed);
+        int? eloDelta = (eloBefore.HasValue && refreshed != null) ? refreshed.EloRating - eloBefore.Value : null;
+
+        ShowMatchResultAndExit(new MatchResultInfo
+        {
+            Outcome = MatchOutcome.Defeat,
+            Reason = MatchEndReason.SurrenderOrLeft,
+            ReasonTitle = "RỜI TRẬN / ĐẦU HÀNG",
+            ReasonDetail = "Bạn đã rời trận / đầu hàng và bị xử thua theo luật máy chủ.",
+            ModeLabel = "TRẬN ĐẤU ONLINE",
+            EloDelta = eloDelta,
+            CurrentElo = refreshed?.EloRating ?? SessionService.Instance.CurrentUser?.EloRating,
+            OldRank = oldRank,
+            NewRank = newRank
+        });
     }
 }

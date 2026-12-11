@@ -691,7 +691,10 @@ public partial class LobbyForm : BaseForm
             _pressedWidget = null;
             if (pressed.HitTest(e.Location))
             {
-                SfxService.PlayClick();
+                if (pressed.Id is not ("QuickJoin" or "VSBot"))
+                {
+                    SfxService.PlayClick();
+                }
                 pressed.OnClick?.Invoke();
             }
         }
@@ -1491,7 +1494,11 @@ public partial class LobbyForm : BaseForm
     private void Realtime_OnQuickMatchCancelled()
     {
         if (IsDisposed || !IsHandleCreated) return;
-        BeginInvoke(() => SetQuickJoinQueueState(false));
+        BeginInvoke(() =>
+        {
+            SfxService.PlayStopMatching();
+            SetQuickJoinQueueState(false);
+        });
     }
 
     private void Realtime_OnQuickMatchFound(QuickMatchFoundEvent ev)
@@ -1499,6 +1506,7 @@ public partial class LobbyForm : BaseForm
         if (IsDisposed || !IsHandleCreated) return;
         BeginInvoke(() =>
         {
+            SfxService.PlayMatchFound();
             SetQuickJoinQueueState(false);
             var room = new RoomModel
             {
@@ -1544,6 +1552,7 @@ public partial class LobbyForm : BaseForm
     {
         if (_isQuickMatching)
         {
+            SfxService.PlayStopMatching();
             SetQuickJoinQueueState(false);
             await RealtimeService.Instance.CancelQuickMatchAsync();
             return;
@@ -1551,7 +1560,11 @@ public partial class LobbyForm : BaseForm
 
         SetQuickJoinQueueState(true);
         bool ok = await RealtimeService.Instance.JoinQuickMatchAsync();
-        if (!ok)
+        if (ok)
+        {
+            SfxService.PlayStartMatching();
+        }
+        else
         {
             SetQuickJoinQueueState(false);
             ShowError("Không thể kết nối máy chủ để vào hàng đợi ghép nhanh!");

@@ -106,11 +106,12 @@ public sealed class LootboxOpeningForm : Form
         if (_reward.IsSkin && _reward.Skin != null &&
             (_reward.Skin.Rarity == PieceSkinRarity.Epic || _reward.Skin.Rarity == PieceSkinRarity.Legendary))
         {
+            SfxService.PlayBoxOpen();
             SfxService.PlayRankUp();
         }
         else
         {
-            SfxService.PlayCapture();
+            SfxService.PlayBoxOpen();
         }
     }
 

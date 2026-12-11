@@ -179,6 +179,7 @@ public partial class BoardControl : UserControl
     private List<PieceView> animExecutionShooters = new();
     private PieceKind? animTargetKind = null;
     private float animImpactProgress = 1.0f;
+    private bool animImpactSfxPlayed = false;
     private Action? pendingPostExplosionAction = null;
     private readonly List<(Rectangle Rect, PieceView Piece)> stackMiniIconHitboxes = new();
 
@@ -278,8 +279,19 @@ public partial class BoardControl : UserControl
     private void AnimationTimer_Tick(object? sender, EventArgs e)
     {
         double elapsedMs = (DateTime.Now - animationStartTime).TotalMilliseconds;
+        float progress = currentAnimationDurationMs > 0
+            ? Math.Clamp((float)(elapsedMs / currentAnimationDurationMs), 0f, 1f)
+            : 1f;
+
+        if (!animImpactSfxPlayed && animImpactProgress < 1.0f && progress >= animImpactProgress)
+        {
+            animImpactSfxPlayed = true;
+            PlayAnimationImpactSfx();
+        }
+
         if (elapsedMs >= currentAnimationDurationMs)
         {
+            SfxService.StopMoveLoop(fadeOut: true);
             animationTimer.Stop();
             currentAnimation = BoardAnimationType.None;
             isAnimatingExplosion = false;
@@ -292,6 +304,7 @@ public partial class BoardControl : UserControl
             animExecutionShooters.Clear();
             animTargetKind = null;
             animImpactProgress = 1.0f;
+            animImpactSfxPlayed = false;
 
             var callback = pendingPostExplosionAction;
             pendingPostExplosionAction = null;
@@ -570,6 +583,7 @@ public partial class BoardControl : UserControl
         if (IsOnlineMode && (!InputEnabled || IsMovePending || CurrentTurn != PlayerSide || piece.Side != PlayerSide)) return;
         if (isInDeployment && !deploymentPendingPieces.Contains(piece)) return;
         SelectedPiece = piece;
+        SfxService.PlaySelect();
         ValidMoves = GetValidMoves(piece);
         OnPieceSelected?.Invoke(piece);
         Invalidate();
@@ -1797,17 +1811,133 @@ public partial class BoardControl : UserControl
 
     private void StartBoardAnimation(bool isCombat)
     {
-        if (isCombat) SfxService.PlayCapture();
-        else SfxService.PlayMove();
+        animImpactSfxPlayed = false;
 
         if (!AppSettings.Instance.AnimationsEnabled)
         {
-            CancelAnimationAndFlush();
+            bool isMoveOnly = currentAnimation is BoardAnimationType.UnitMove or BoardAnimationType.AirForceOccupy;
+            PlayImmediateAnimationSfx(isCombat);
+            if (isMoveOnly)
+            {
+                SfxService.ScheduleMoveFadeOut(480);
+            }
+            CancelAnimationAndFlush(stopMoveAudio: false);
             return;
+        }
+
+        switch (currentAnimation)
+        {
+            case BoardAnimationType.UnitMove:
+            case BoardAnimationType.UnitOccupyCapture:
+                if (animAttacker != null) SfxService.PlayUnitMove(animAttacker.Kind);
+                else SfxService.PlayMove();
+                break;
+            case BoardAnimationType.AirForceOccupy:
+                SfxService.PlayUnitMove(PieceKind.AirForce);
+                break;
+            case BoardAnimationType.FireRingExplosion:
+                SfxService.PlayUnitMove(PieceKind.AirForce);
+                SfxService.PlayAntiAirShoot();
+                break;
+            case BoardAnimationType.AirForceKamikaze:
+                SfxService.PlayAirForceAttack();
+                SfxService.PlayAntiAirShoot();
+                break;
+            case BoardAnimationType.AirForceBombing:
+                SfxService.PlayAirForceAttack();
+                break;
+            case BoardAnimationType.AntiAirIntercept:
+                SfxService.PlayAntiAirShoot();
+                break;
+            case BoardAnimationType.RangedShot:
+                if (animAttacker != null) SfxService.PlayUnitAttack(animAttacker.Kind);
+                else SfxService.PlayCapture();
+                break;
+            case BoardAnimationType.CommanderCheckExecution:
+            case BoardAnimationType.CommanderDuelShot:
+                SfxService.PlayUnitAttack(PieceKind.Commander);
+                break;
+            case BoardAnimationType.HeroPromotion:
+                SfxService.PlayRankUp();
+                break;
+            default:
+                if (isCombat) SfxService.PlayCapture();
+                else SfxService.PlayMove();
+                break;
         }
 
         TriggerIndieVfxForCurrentAnimation();
         animationTimer.Start();
+    }
+
+    private void PlayAnimationImpactSfx()
+    {
+        switch (currentAnimation)
+        {
+            case BoardAnimationType.UnitOccupyCapture:
+                SfxService.StopMoveLoop(fadeOut: false);
+                if (animAttacker != null) SfxService.PlayUnitAttack(animAttacker.Kind);
+                else SfxService.PlayCapture();
+                break;
+            case BoardAnimationType.AirForceBombing:
+            case BoardAnimationType.AirForceKamikaze:
+            case BoardAnimationType.AntiAirIntercept:
+            case BoardAnimationType.CommanderCheckExecution:
+                SfxService.PlayExplosion();
+                break;
+            case BoardAnimationType.AirForceOccupy:
+            case BoardAnimationType.FireRingExplosion:
+                SfxService.StopMoveLoop(fadeOut: false);
+                SfxService.PlayExplosion();
+                break;
+            case BoardAnimationType.RangedShot:
+                if (animAttacker?.Kind is PieceKind.Artillery or PieceKind.Rocket or PieceKind.Tank or PieceKind.Warship)
+                {
+                    SfxService.PlayExplosion();
+                }
+                break;
+        }
+    }
+
+    private void PlayImmediateAnimationSfx(bool isCombat)
+    {
+        switch (currentAnimation)
+        {
+            case BoardAnimationType.HeroPromotion:
+                SfxService.PlayRankUp();
+                break;
+            case BoardAnimationType.AntiAirIntercept:
+                SfxService.PlayAntiAirShoot();
+                break;
+            case BoardAnimationType.FireRingExplosion:
+            case BoardAnimationType.AirForceKamikaze:
+                SfxService.PlayAntiAirShoot();
+                SfxService.PlayExplosion();
+                break;
+            case BoardAnimationType.AirForceBombing:
+                SfxService.PlayAirForceAttack();
+                break;
+            case BoardAnimationType.AirForceOccupy:
+                SfxService.PlayUnitMove(PieceKind.AirForce);
+                break;
+            case BoardAnimationType.CommanderCheckExecution:
+            case BoardAnimationType.CommanderDuelShot:
+                SfxService.PlayUnitAttack(PieceKind.Commander);
+                break;
+            case BoardAnimationType.RangedShot:
+            case BoardAnimationType.UnitOccupyCapture:
+                if (animAttacker != null) SfxService.PlayUnitAttack(animAttacker.Kind);
+                else SfxService.PlayCapture();
+                break;
+            case BoardAnimationType.UnitMove:
+                if (animAttacker != null) SfxService.PlayUnitMove(animAttacker.Kind);
+                else SfxService.PlayMove();
+                break;
+            default:
+                if (isCombat) SfxService.PlayCapture();
+                else SfxService.PlayMove();
+                break;
+        }
     }
 
     private void TriggerIndieVfxForCurrentAnimation()
@@ -2435,9 +2565,16 @@ public partial class BoardControl : UserControl
         }
     }
 
-    public void CancelAnimationAndFlush()
+    public void CancelAnimationAndFlush() => CancelAnimationAndFlush(stopMoveAudio: true);
+
+    private void CancelAnimationAndFlush(bool stopMoveAudio)
     {
+        animImpactSfxPlayed = false;
         if (!isAnimatingExplosion) return;
+        if (stopMoveAudio)
+        {
+            SfxService.StopMoveLoop(fadeOut: false);
+        }
         animationTimer.Stop();
         currentAnimation = BoardAnimationType.None;
         isAnimatingExplosion = false;

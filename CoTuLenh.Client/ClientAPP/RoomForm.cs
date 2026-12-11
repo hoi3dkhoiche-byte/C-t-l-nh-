@@ -48,6 +48,7 @@ public partial class RoomForm : BaseForm
         lblGuestName.Text = "Đang chờ đối thủ vào phòng...";
         ResetReadyStatesUi();
 
+        BattlefieldTheme.MarkCustomSfx(btnLeave);
         btnAction.Text = "SẴN SÀNG";
         btnAction.Enabled = false;
 
@@ -345,6 +346,9 @@ public partial class RoomForm : BaseForm
                 "Xét duyệt người chơi vào phòng"
             );
 
+            if (accept) SfxService.PlayMatchAccept();
+            else SfxService.PlayMatchQuitOrDeny();
+
             await RealtimeService.Instance.AnswerJoinAsync(accept);
         });
     }
@@ -483,6 +487,7 @@ public partial class RoomForm : BaseForm
     {
         if (Confirm("Bạn có muốn rời khỏi phòng chờ này?"))
         {
+            SfxService.PlayMatchQuitOrDeny();
             ReturnToLobby(sendLeaveEvent: !_room.IsOfflinePractice);
         }
     }

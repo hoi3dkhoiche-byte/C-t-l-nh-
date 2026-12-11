@@ -26,6 +26,7 @@ public class BaseForm : Form
 
     protected void ShowError(string message, string title = "Lỗi")
     {
+        SfxService.PlayError();
         MessageBox.Show(this, message, title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 

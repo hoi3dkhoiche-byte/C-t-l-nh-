@@ -27,6 +27,9 @@ public static class BattlefieldTheme
     public static readonly Color TextSuccess = Color.FromArgb(134, 206, 118);
 
     private static readonly ConditionalWeakTable<Control, object> _wiredControls = new();
+    private static readonly ConditionalWeakTable<Control, object> _customSfxControls = new();
+
+    public static void MarkCustomSfx(Control control) => _customSfxControls.GetOrCreateValue(control);
 
     public static void Apply(Form form)
     {
@@ -217,7 +220,13 @@ public static class BattlefieldTheme
         if (!_wiredControls.TryGetValue(btn, out _))
         {
             _wiredControls.Add(btn, new object());
-            btn.Click += (_, _) => SfxService.PlayClick();
+            btn.Click += (_, _) =>
+            {
+                if (!_customSfxControls.TryGetValue(btn, out _))
+                {
+                    SfxService.PlayClick();
+                }
+            };
         }
     }
 

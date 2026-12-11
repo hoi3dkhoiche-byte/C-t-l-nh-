@@ -241,6 +241,8 @@ public static class RankProgressionTracker
 
     public static bool HasPending => _pendingMatchStartRank != null;
 
+    public static RankInfo? PeekPending() => _pendingMatchStartRank;
+
     public static void OnMatchStarted(RankInfo currentRank)
     {
         _pendingMatchStartRank = currentRank;
@@ -251,6 +253,13 @@ public static class RankProgressionTracker
         oldRank = _pendingMatchStartRank;
         _pendingMatchStartRank = null;
         return oldRank != null && newRank.Tier > oldRank.Tier;
+    }
+
+    public static bool ConsumeRankChangeIfAny(RankInfo newRank, out RankInfo? oldRank)
+    {
+        oldRank = _pendingMatchStartRank;
+        _pendingMatchStartRank = null;
+        return oldRank != null && newRank.Tier != oldRank.Tier;
     }
 
     public static void Reset()

@@ -137,6 +137,7 @@ public partial class ShopForm : BaseForm
         };
         btnOpen.FlatAppearance.BorderSize = 1;
         btnOpen.FlatAppearance.BorderColor = box.AccentColor;
+        BattlefieldTheme.MarkCustomSfx(btnOpen);
         btnOpen.Click += (_, _) => HandleOpenLootbox(box);
 
         card.Controls.AddRange(new Control[] { lblName, lblSub, lblRates, btnOpen });
@@ -253,9 +254,9 @@ public partial class ShopForm : BaseForm
             btnAction.BackColor = BattlefieldTheme.AccentBrassBtn;
             btnAction.ForeColor = Color.White;
             btnAction.FlatAppearance.BorderColor = BattlefieldTheme.AccentBrass;
+            BattlefieldTheme.MarkCustomSfx(btnAction);
             btnAction.Click += async (_, _) =>
             {
-                SfxService.PlayClick();
                 if (InventoryService.Instance.Tokens < skin.TokenCost)
                 {
                     ShowError($"Bạn cần {skin.TokenCost} Token để đổi skin \"{skin.Name}\" (hiện có {InventoryService.Instance.Tokens} Token).");
@@ -271,7 +272,7 @@ public partial class ShopForm : BaseForm
                 }
                 else
                 {
-                    SfxService.PlayCapture();
+                    SfxService.PlayBuy();
                     ShowSuccess($"Đã mở khóa và trang bị skin \"{skin.Name}\"!");
                 }
             };
@@ -306,6 +307,7 @@ public partial class ShopForm : BaseForm
             return;
         }
 
+        SfxService.PlayBuy();
         await ShowRewardDialogAsync(box, reward);
     }
 
