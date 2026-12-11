@@ -507,6 +507,10 @@ def login(): #API đăng nhập
         return jsonify({"error": "Invalid username/email or password"}), 401
 
     access_token = create_access_token(identity=str(user.id)) #Tạo token cho mỗi account mới
+    return jsonify({
+        "access_token": access_token,
+        "user": serialize_user_profile(user),
+    }), 200
 
 def get_user_owned_skins(user) -> list[str]:
     try:
