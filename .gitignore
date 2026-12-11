@@ -58,3 +58,6 @@ CoTuLenh.Client/ClientAPP/remember.json
 # Agent local config
 .agents/
 .agent/
+
+# Local Word documents
+*.docx
