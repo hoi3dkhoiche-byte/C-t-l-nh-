@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions; //regex
 using System.Windows.Forms;
 
 namespace ClientAPP;
@@ -51,33 +52,63 @@ public partial class ProfileForm : BaseForm
         }
     }
 
-    private void btnUpdatePassword_Click(object? sender, EventArgs e)
+    private async void btnUpdatePassword_Click(object? sender, EventArgs e)   
     {
-        string oldP = txtOldPassword.Text;
-        string newP = txtNewPassword.Text;
-        string confP = txtConfirmPassword.Text;
+        string oldP = txtOldPassword.Text;                              
+        string newP = txtNewPassword.Text;                              
+        string confP = txtConfirmPassword.Text;                         
 
-        if (string.IsNullOrEmpty(oldP) || string.IsNullOrEmpty(newP))
+        if (string.IsNullOrEmpty(oldP) || string.IsNullOrEmpty(newP))   
         {
             ShowError("Vui lòng nhập đầy đủ mật khẩu cũ và mới!");
             return;
         }
 
-        if (newP != confP)
+        if (newP != confP)                                              
         {
             ShowError("Mật khẩu xác nhận không khớp!");
             return;
         }
 
-        if (newP.Length < 6)
+        string? loi = KiemTraMatKhau(newP);                                    
+        if (loi != null)
         {
-            ShowError("Mật khẩu mới phải có ít nhất 6 ký tự!");
+            ShowError(loi);
             return;
         }
 
-        ShowSuccess("Đổi mật khẩu thành công!");
-        txtOldPassword.Clear();
-        txtNewPassword.Clear();
-        txtConfirmPassword.Clear();
+        btnUpdatePassword.Enabled = false;                               
+        btnUpdatePassword.Text = "Đang đổi...";
+        try
+        {
+            var result = await AuthService.ChangePasswordAsync(oldP, newP);   
+            if (result.Success)                                               
+            {
+                ShowSuccess(result.Message);
+                txtOldPassword.Clear();
+                txtNewPassword.Clear();
+                txtConfirmPassword.Clear();
+            }
+            else
+            {
+                ShowError(result.Message);   
+            }
+        }
+        finally                                                          
+        {
+            btnUpdatePassword.Enabled = true;                       
+            btnUpdatePassword.Text = "Cập nhật";
+        }
+    }
+
+    private static string? KiemTraMatKhau(string password)    
+    {
+        if (password.Length < 8) return "Mật khẩu phải từ 8 ký tự trở lên";
+        if (password.Length > 64) return "Mật khẩu tối đa 64 ký tự";
+        if (!password.All(char.IsAscii)) return "Mật khẩu không được chứa chữ có dấu";         
+        if (!Regex.IsMatch(password, "[a-zA-Z]")) return "Mật khẩu phải có ít nhất 1 chữ cái";
+        if (!Regex.IsMatch(password, "[0-9]")) return "Mật khẩu phải có ít nhất một chữ số";
+        if (!Regex.IsMatch(password, "[^a-zA-Z0-9]")) return "Mật khẩu phải có ít nhất 1 kí tự đặc biệt";
+        return null;
     }
 }
