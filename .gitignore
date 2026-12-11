@@ -62,3 +62,6 @@ CoTuLenh.Client/ClientAPP/remember.json
 
 # Local Word documents
 *.docx
+
+# Publish output
+.publish/
