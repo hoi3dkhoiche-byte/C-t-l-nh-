@@ -1,4 +1,5 @@
 import json
+from io import BytesIO
 import os
 from pathlib import Path
 import secrets
@@ -10,7 +11,8 @@ from datetime import datetime, timedelta, timezone
 
 import certifi
 from dotenv import load_dotenv
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, send_from_directory
+from PIL import Image, UnidentifiedImageError
 from flask_migrate import Migrate
 from flask_socketio import SocketIO, join_room, leave_room, emit
 from sqlalchemy import inspect, text
@@ -548,17 +550,105 @@ def serialize_user_profile(user, include_reputation: bool = False) -> dict:
         "wins": user.wins or 0,
         "losses": user.losses or 0,
         "draws": user.draws or 0,
+        "avatar_id": user.avatar_id or "default",
+        "avatar_url": avatar_url(user),
     }
     if include_reputation:
         data["reputation"] = user.reputation
         data["banned_until"] = user.banned_until.isoformat() if user.banned_until else None
     return data
 
+# =============================================================================
+# AVATAR: chọn từ bộ có sẵn hoặc upload ảnh
+# =============================================================================
+AVATAR_PRESETS = {
+    "default", "commander", "infantry", "militia", "engineer", "tank",
+    "artillery", "anti_air", "missile", "air_force", "navy", "headquarter",
+}
+AVATAR_DIR = Path(os.getenv("AVATAR_DIR", "/app/uploads/avatars"))
+AVATAR_MAX_BYTES = 2 * 1024 * 1024
+AVATAR_SIZE = 256
 
-    return jsonify({
-        "access_token": access_token,
-        "user": serialize_user_profile(user, include_reputation=True),
-    }), 200
+
+def avatar_url(user):
+    if not user.avatar_file:
+        return None
+    return f"/api/avatars/{user.avatar_file}"
+
+
+def remove_avatar_file(user):
+    if user.avatar_file:
+        try:
+            (AVATAR_DIR / user.avatar_file).unlink(missing_ok=True)
+        except OSError as exc:
+            app.logger.warning("Không xóa được avatar cũ %s: %s", user.avatar_file, exc)
+        user.avatar_file = None
+
+
+@app.post("/api/profile/avatar")
+@jwt_required()
+def choose_preset_avatar():
+    user = db.session.get(User, int(get_jwt_identity()))
+    if user is None:
+        return jsonify({"error": "Không tìm thấy người dùng"}), 404
+
+    data = request.get_json(silent=True) or {}
+    avatar_id = str(data.get("avatar_id") or "").strip()
+    if avatar_id not in AVATAR_PRESETS:
+        return jsonify({"error": "Avatar không tồn tại"}), 400
+
+    remove_avatar_file(user)
+    user.avatar_id = avatar_id
+    db.session.commit()
+    return jsonify({"user": serialize_user_profile(user)}), 200
+
+
+@app.post("/api/profile/avatar/upload")
+@jwt_required()
+def upload_avatar():
+    user = db.session.get(User, int(get_jwt_identity()))
+    if user is None:
+        return jsonify({"error": "Không tìm thấy người dùng"}), 404
+
+    if request.content_length and request.content_length > AVATAR_MAX_BYTES + 4096:
+        return jsonify({"error": "Ảnh tối đa 2 MB"}), 413
+    file = request.files.get("file")
+    if file is None:
+        return jsonify({"error": "Thiếu file ảnh (field 'file')"}), 400
+    raw = file.read(AVATAR_MAX_BYTES + 1)
+    if len(raw) > AVATAR_MAX_BYTES:
+        return jsonify({"error": "Ảnh tối đa 2 MB"}), 413
+
+    try:
+        img = Image.open(BytesIO(raw))
+        if img.format not in ("PNG", "JPEG", "WEBP"):
+            return jsonify({"error": "Chỉ nhận ảnh PNG, JPG hoặc WEBP"}), 400
+        if img.width * img.height > 40_000_000:
+            return jsonify({"error": "Ảnh quá lớn"}), 400
+        img = img.convert("RGB")
+        side = min(img.width, img.height)
+        left = (img.width - side) // 2
+        top = (img.height - side) // 2
+        img = img.crop((left, top, left + side, top + side)).resize((AVATAR_SIZE, AVATAR_SIZE))
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
+        return jsonify({"error": "File không phải ảnh hợp lệ"}), 400
+
+    AVATAR_DIR.mkdir(parents=True, exist_ok=True)
+    filename = f"{user.id}_{secrets.token_hex(8)}.png"
+    img.save(AVATAR_DIR / filename, format="PNG")
+
+    remove_avatar_file(user)
+    user.avatar_file = filename
+    db.session.commit()
+    return jsonify({"user": serialize_user_profile(user)}), 200
+
+
+@app.get("/api/avatars/<path:filename>")
+def get_avatar(filename):
+    if "/" in filename or "\\" in filename or not filename.endswith(".png"):
+        return jsonify({"error": "Không tìm thấy ảnh"}), 404
+    return send_from_directory(AVATAR_DIR, filename, max_age=3600)
+
 
 @app.get("/api/auth/me")
 @jwt_required()
