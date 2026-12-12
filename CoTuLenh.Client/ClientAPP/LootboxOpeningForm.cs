@@ -24,13 +24,18 @@ public sealed class LootboxOpeningForm : Form
     }
 
     private readonly List<CrateSpark> _sparks = new();
+    private const float AnimationCompleteTime = 1.45f;
     private float _elapsed;
     private bool _opened;
+    private bool _animationFinished;
     private float _shake;
+    private RectangleF _skipRect;
+    private bool _skipHovered;
+    private bool _skipPressed;
 
     public bool EquipSelected { get; private set; }
 
-    public LootboxOpeningForm(LootboxDef box, LootboxReward reward, PieceView previewRed, PieceView previewBlue)
+    public LootboxOpeningForm(LootboxDef box, LootboxReward reward, PieceView previewRed, PieceView previewBlue, Rectangle? coverBounds = null)
     {
         _box = box;
         _reward = reward;
@@ -42,35 +47,44 @@ public sealed class LootboxOpeningForm : Form
         DoubleBuffered = true;
 
         Text = $"Mở {box.Name}";
-        ClientSize = new Size(560, 470);
         FormBorderStyle = FormBorderStyle.None;
-        StartPosition = FormStartPosition.CenterParent;
         BackColor = Color.FromArgb(14, 17, 22);
+
+        if (coverBounds.HasValue)
+        {
+            StartPosition = FormStartPosition.Manual;
+            Location = coverBounds.Value.Location;
+            ClientSize = coverBounds.Value.Size;
+            ShowInTaskbar = false;
+        }
+        else
+        {
+            ClientSize = new Size(560, 470);
+            StartPosition = FormStartPosition.CenterParent;
+        }
 
         _btnOk.Text = reward.IsSkin && reward.Skin != null && !reward.IsDuplicate ? "Trang bị ngay" : "Xác nhận";
         _btnOk.Font = new Font("Segoe UI", 10.5F, FontStyle.Bold);
-        _btnOk.BackColor = BattlefieldTheme.AccentOlive;
-        _btnOk.ForeColor = Color.White;
         _btnOk.FlatStyle = FlatStyle.Flat;
-        _btnOk.FlatAppearance.BorderColor = Color.FromArgb(146, 204, 126);
         _btnOk.FlatAppearance.BorderSize = 1;
-        _btnOk.Size = new Size(190, 40);
-        _btnOk.Location = new Point((ClientSize.Width - 190) / 2, ClientSize.Height - 60);
-        _btnOk.Cursor = Cursors.Hand;
+        _btnOk.Size = new Size(210, 42);
+        _btnOk.Location = new Point((ClientSize.Width - _btnOk.Width) / 2, ClientSize.Height - 72);
         _btnOk.Click += (_, _) =>
         {
+            if (!_animationFinished) return;
             SfxService.PlayClick();
             EquipSelected = true;
             DialogResult = DialogResult.OK;
             Close();
         };
         Controls.Add(_btnOk);
-        AcceptButton = _btnOk;
+        SetConfirmButtonLocked(true);
 
         if (!AppSettings.Instance.AnimationsEnabled)
         {
-            _elapsed = 2.0f;
+            _elapsed = AnimationCompleteTime;
             _opened = true;
+            CompleteAnimation();
             PlayRewardSfx();
         }
         else
@@ -115,10 +129,56 @@ public sealed class LootboxOpeningForm : Form
         }
     }
 
+    private void SetConfirmButtonLocked(bool locked)
+    {
+        if (locked)
+        {
+            _btnOk.Enabled = false;
+            _btnOk.BackColor = Color.FromArgb(42, 48, 56);
+            _btnOk.ForeColor = Color.FromArgb(130, 138, 150);
+            _btnOk.FlatAppearance.BorderColor = Color.FromArgb(72, 80, 92);
+            _btnOk.Cursor = Cursors.Default;
+            AcceptButton = null;
+        }
+        else
+        {
+            _btnOk.Enabled = true;
+            _btnOk.BackColor = BattlefieldTheme.AccentOlive;
+            _btnOk.ForeColor = Color.White;
+            _btnOk.FlatAppearance.BorderColor = Color.FromArgb(146, 204, 126);
+            _btnOk.Cursor = Cursors.Hand;
+            AcceptButton = _btnOk;
+        }
+    }
+
+    private void CompleteAnimation()
+    {
+        _animationFinished = true;
+        _skipHovered = false;
+        _skipPressed = false;
+        Cursor = Cursors.Default;
+        SetConfirmButtonLocked(false);
+    }
+
+    private void SkipAnimation()
+    {
+        if (_animationFinished) return;
+        SfxService.PlayClick();
+        if (!_opened)
+        {
+            _opened = true;
+            SpawnOpenBurst();
+        }
+        _elapsed = AnimationCompleteTime;
+        _shake = 0f;
+        CompleteAnimation();
+        Invalidate();
+    }
+
     private void SpawnOpenBurst()
     {
         float cx = ClientSize.Width * 0.5f;
-        float cy = 225f;
+        float cy = ClientSize.Height * 0.52f - 15f;
         _shake = 7f;
         PlayRewardSfx();
 
@@ -159,6 +219,11 @@ public sealed class LootboxOpeningForm : Form
             _shake = _shake > 0.2f ? _shake * 0.85f : 0f;
         }
 
+        if (!_animationFinished && _elapsed >= AnimationCompleteTime)
+        {
+            CompleteAnimation();
+        }
+
         for (int i = _sparks.Count - 1; i >= 0; i--)
         {
             var s = _sparks[i];
@@ -176,7 +241,7 @@ public sealed class LootboxOpeningForm : Form
             _sparks.Add(new CrateSpark
             {
                 X = cx + (float)(_rng.NextDouble() * 86 - 43),
-                Y = 232f,
+                Y = ClientSize.Height * 0.52f - 8f,
                 Vx = (float)(_rng.NextDouble() * 20 - 10),
                 Vy = -35f - (float)_rng.NextDouble() * 45f,
                 Size = 2.5f + (float)_rng.NextDouble() * 2.5f,
@@ -197,7 +262,7 @@ public sealed class LootboxOpeningForm : Form
 
         var rect = ClientRectangle;
         float cx = rect.Width * 0.5f;
-        float crateY = 240f;
+        float crateY = rect.Height * 0.52f;
 
         using (var bg = new LinearGradientBrush(rect, Color.FromArgb(18, 22, 28), Color.FromArgb(10, 12, 16), LinearGradientMode.Vertical))
         {
@@ -206,9 +271,11 @@ public sealed class LootboxOpeningForm : Form
 
         // Ambient glow behind crate colored by reward tier
         Color ambientColor = _opened ? _rewardGlowColor : _box.AccentColor;
+        float glowW = Math.Min(rect.Width * 0.72f, 660f);
+        float glowH = Math.Min(rect.Height * 0.65f, 440f);
         using (var glowPath = new GraphicsPath())
         {
-            glowPath.AddEllipse(cx - 220, 45, 440, 320);
+            glowPath.AddEllipse(cx - glowW * 0.5f, (crateY - 35f) - glowH * 0.5f, glowW, glowH);
             using var pgb = new PathGradientBrush(glowPath)
             {
                 CenterColor = Color.FromArgb(_opened ? 115 : 48, ambientColor),
@@ -230,38 +297,48 @@ public sealed class LootboxOpeningForm : Form
         {
             float openProg = Math.Clamp((_elapsed - 0.85f) / 0.45f, 0f, 1f);
             float rayAlpha = openProg;
+            float beamTopY = Math.Max(56f, crateY - 260f);
+            float beamHalfW = rect.Width > 600 ? Math.Min(rect.Width * 0.27f, 250f) : 175f;
+            float coreHalfW = beamHalfW * 0.5f;
 
-            var beamPts = new[]
+            if (crateY - beamTopY > 1f)
             {
-                new PointF(cx - 54f, crateY - 14f),
-                new PointF(cx - 175f * openProg, 36f),
-                new PointF(cx + 175f * openProg, 36f),
-                new PointF(cx + 54f, crateY - 14f)
-            };
-            using (var beamGrad = new LinearGradientBrush(
-                new RectangleF(cx - 180, 36, 360, crateY - 36),
-                Color.FromArgb(0, _rewardGlowColor),
-                Color.FromArgb((int)(165 * rayAlpha), _rewardGlowColor),
-                LinearGradientMode.Vertical))
-            {
-                g.FillPolygon(beamGrad, beamPts);
-            }
+                var beamPts = new[]
+                {
+                    new PointF(cx - 54f, crateY - 14f),
+                    new PointF(cx - beamHalfW * openProg, beamTopY),
+                    new PointF(cx + beamHalfW * openProg, beamTopY),
+                    new PointF(cx + 54f, crateY - 14f)
+                };
+                using (var beamGrad = new LinearGradientBrush(
+                    new RectangleF(cx - beamHalfW - 5f, beamTopY, (beamHalfW + 5f) * 2f, crateY - beamTopY),
+                    Color.FromArgb(0, _rewardGlowColor),
+                    Color.FromArgb((int)(165 * rayAlpha), _rewardGlowColor),
+                    LinearGradientMode.Vertical))
+                {
+                    g.FillPolygon(beamGrad, beamPts);
+                }
 
-            // Inner bright white-tinted core beam
-            var corePts = new[]
-            {
-                new PointF(cx - 28f, crateY - 14f),
-                new PointF(cx - 88f * openProg, 52f),
-                new PointF(cx + 88f * openProg, 52f),
-                new PointF(cx + 28f, crateY - 14f)
-            };
-            using (var coreGrad = new LinearGradientBrush(
-                new RectangleF(cx - 90, 52, 180, crateY - 52),
-                Color.FromArgb(0, Color.White),
-                Color.FromArgb((int)(145 * rayAlpha), Color.White),
-                LinearGradientMode.Vertical))
-            {
-                g.FillPolygon(coreGrad, corePts);
+                // Inner bright white-tinted core beam
+                float coreTopY = beamTopY + 16f;
+                if (crateY - coreTopY > 1f)
+                {
+                    var corePts = new[]
+                    {
+                        new PointF(cx - 28f, crateY - 14f),
+                        new PointF(cx - coreHalfW * openProg, coreTopY),
+                        new PointF(cx + coreHalfW * openProg, coreTopY),
+                        new PointF(cx + 28f, crateY - 14f)
+                    };
+                    using (var coreGrad = new LinearGradientBrush(
+                        new RectangleF(cx - coreHalfW - 5f, coreTopY, (coreHalfW + 5f) * 2f, crateY - coreTopY),
+                        Color.FromArgb(0, Color.White),
+                        Color.FromArgb((int)(145 * rayAlpha), Color.White),
+                        LinearGradientMode.Vertical))
+                    {
+                        g.FillPolygon(coreGrad, corePts);
+                    }
+                }
             }
         }
 
@@ -272,17 +349,20 @@ public sealed class LootboxOpeningForm : Form
         {
             float riseProg = Math.Clamp((_elapsed - 0.90f) / 0.48f, 0f, 1f);
             float ease = 1f - MathF.Pow(1f - riseProg, 3f);
-            float rewardCenterY = crateY - 10f - ease * 102f;
+            float riseDist = Math.Min(rect.Height * 0.22f, 145f);
+            float rewardCenterY = crateY - 12f - ease * riseDist;
 
             if (_reward.IsSkin && _reward.Skin != null)
             {
-                int sz = Math.Max(16, (int)(62 * (0.4f + 0.6f * ease)));
-                _previewRed.DrawWithSkin(g, new Rectangle((int)(cx - sz - 10), (int)(rewardCenterY - sz * 0.5f), sz, sz), _reward.Skin.Id);
-                _previewBlue.DrawWithSkin(g, new Rectangle((int)(cx + 10), (int)(rewardCenterY - sz * 0.5f), sz, sz), _reward.Skin.Id);
+                int baseSz = rect.Width >= 800 ? 76 : 62;
+                int sz = Math.Max(16, (int)(baseSz * (0.4f + 0.6f * ease)));
+                _previewRed.DrawWithSkin(g, new Rectangle((int)(cx - sz - 12), (int)(rewardCenterY - sz * 0.5f), sz, sz), _reward.Skin.Id);
+                _previewBlue.DrawWithSkin(g, new Rectangle((int)(cx + 12), (int)(rewardCenterY - sz * 0.5f), sz, sz), _reward.Skin.Id);
             }
             else
             {
-                float r = 30f * (0.4f + 0.6f * ease);
+                float baseR = rect.Width >= 800 ? 36f : 30f;
+                float r = baseR * (0.4f + 0.6f * ease);
                 using var coinFill = new SolidBrush(_rewardGlowColor);
                 using var coinRim = new Pen(Color.FromArgb(255, 245, 190), 2.5f);
                 g.FillEllipse(coinFill, cx - r, rewardCenterY - r, r * 2f, r * 2f);
@@ -302,9 +382,9 @@ public sealed class LootboxOpeningForm : Form
 
         // Typography
         var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-        using var boxFont = new Font("Segoe UI", 11.5F, FontStyle.Bold);
+        using var boxFont = new Font("Segoe UI", 12.5F, FontStyle.Bold);
         using var boxBrush = new SolidBrush(_box.AccentColor);
-        g.DrawString(_box.Name, boxFont, boxBrush, new RectangleF(0, 18, rect.Width, 24), sf);
+        g.DrawString(_box.Name, boxFont, boxBrush, new RectangleF(0, 22, rect.Width, 28), sf);
 
         if (_opened)
         {
@@ -322,18 +402,139 @@ public sealed class LootboxOpeningForm : Form
             using var headBrush = new SolidBrush(_rewardGlowColor);
             using var detBrush = new SolidBrush(BattlefieldTheme.TextSecondary);
 
-            g.DrawString(headline, headFont, headBrush, new RectangleF(24, 312, rect.Width - 48, 34), sf);
-            g.DrawString(detail, detFont, detBrush, new RectangleF(24, 348, rect.Width - 48, 40), sf);
+            g.DrawString(headline, headFont, headBrush, new RectangleF(24, crateY + 86f, rect.Width - 48, 36), sf);
+            g.DrawString(detail, detFont, detBrush, new RectangleF(24, crateY + 124f, rect.Width - 48, 42), sf);
         }
         else
         {
             using var waitFont = new Font("Segoe UI", 12F, FontStyle.Bold);
             using var waitBrush = new SolidBrush(BattlefieldTheme.TextSecondary);
-            g.DrawString("Đang mở hòm tiếp tế...", waitFont, waitBrush, new RectangleF(24, 330, rect.Width - 48, 28), sf);
+            g.DrawString("Đang mở hòm tiếp tế...", waitFont, waitBrush, new RectangleF(24, crateY + 98f, rect.Width - 48, 30), sf);
+        }
+
+        if (!_animationFinished)
+        {
+            DrawSkipButton(g, rect);
         }
 
         using var framePen = new Pen(_opened ? _rewardGlowColor : _box.AccentColor, 2f);
         g.DrawRectangle(framePen, 1, 1, rect.Width - 3, rect.Height - 3);
+    }
+
+    private void DrawSkipButton(Graphics g, Rectangle rect)
+    {
+        float nudge = (_skipHovered ? 3f : 0f) + (_skipPressed ? 1f : 0f);
+        float rightEdge = rect.Width - 28f + nudge;
+        float topY = 20f + (_skipPressed ? 1f : 0f);
+
+        using var skipFont = new Font("Segoe UI", 11F, FontStyle.Bold | FontStyle.Italic);
+        SizeF textSize = g.MeasureString("SKIP", skipFont);
+
+        const float chevronGap = 4f;
+        const float chevronStep = 7.5f;
+        const float chevronW = 5.5f;
+        const float chevronH = 9.5f;
+        float chevronsWidth = chevronStep * 2 + chevronW;
+        float totalWidth = textSize.Width + chevronGap + chevronsWidth;
+        float startX = rightEdge - totalWidth;
+        float centerY = topY + textSize.Height * 0.5f;
+
+        Color textColor = _skipHovered
+            ? Color.FromArgb(255, 224, 130)
+            : Color.FromArgb(222, 228, 236);
+
+        using (var shadowBrush = new SolidBrush(Color.FromArgb(160, 0, 0, 0)))
+        using (var textBrush = new SolidBrush(textColor))
+        {
+            g.DrawString("SKIP", skipFont, shadowBrush, startX + 1f, topY + 1f);
+            g.DrawString("SKIP", skipFont, textBrush, startX, topY);
+        }
+
+        float chevronStartX = startX + textSize.Width + chevronGap;
+        for (int i = 0; i < 3; i++)
+        {
+            float pulse = 0.5f + 0.5f * MathF.Sin(_elapsed * 7f - i * 0.9f);
+            int alpha = _skipHovered
+                ? (int)(175 + 80 * pulse)
+                : (int)(120 + 115 * pulse);
+            Color cColor = _skipHovered
+                ? Color.FromArgb(alpha, 255, 224, 130)
+                : Color.FromArgb(alpha, 222, 228, 236);
+
+            float cx = chevronStartX + i * chevronStep;
+            float halfH = chevronH * 0.5f;
+            var pts = new[]
+            {
+                new PointF(cx, centerY - halfH),
+                new PointF(cx + chevronW, centerY),
+                new PointF(cx, centerY + halfH)
+            };
+
+            using var shadowPen = new Pen(Color.FromArgb(130, 0, 0, 0), 2.2f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+            var shadowPts = new[]
+            {
+                new PointF(pts[0].X + 1f, pts[0].Y + 1f),
+                new PointF(pts[1].X + 1f, pts[1].Y + 1f),
+                new PointF(pts[2].X + 1f, pts[2].Y + 1f)
+            };
+            g.DrawLines(shadowPen, shadowPts);
+
+            using var cPen = new Pen(cColor, 2.2f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+            g.DrawLines(cPen, pts);
+        }
+
+        _skipRect = new RectangleF(startX - 10f, topY - 10f, totalWidth + 20f, textSize.Height + 20f);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        bool over = !_animationFinished && _skipRect.Contains(e.Location);
+        if (over != _skipHovered)
+        {
+            _skipHovered = over;
+            Cursor = over ? Cursors.Hand : Cursors.Default;
+            Invalidate();
+        }
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (_skipHovered || _skipPressed)
+        {
+            _skipHovered = false;
+            _skipPressed = false;
+            Cursor = Cursors.Default;
+            Invalidate();
+        }
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button == MouseButtons.Left && !_animationFinished && _skipRect.Contains(e.Location))
+        {
+            _skipPressed = true;
+            Invalidate();
+        }
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (e.Button == MouseButtons.Left && _skipPressed)
+        {
+            _skipPressed = false;
+            if (!_animationFinished && _skipRect.Contains(e.Location))
+            {
+                SkipAnimation();
+            }
+            else
+            {
+                Invalidate();
+            }
+        }
     }
 
     private void DrawThemedCrate(Graphics g, float cx, float crateY)

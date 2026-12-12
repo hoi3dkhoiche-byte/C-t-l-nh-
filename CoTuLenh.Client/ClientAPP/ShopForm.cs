@@ -7,6 +7,7 @@ public partial class ShopForm : BaseForm
 {
     private readonly PieceView _previewRed = new() { Kind = PieceKind.Commander, Side = "red", DisplayName = "Tư Lệnh" };
     private readonly PieceView _previewBlue = new() { Kind = PieceKind.Tank, Side = "blue", DisplayName = "Xe Tăng" };
+    private bool _suppressShopRefresh;
 
     public ShopForm()
     {
@@ -37,6 +38,7 @@ public partial class ShopForm : BaseForm
             try { BeginInvoke(OnInventoryChanged); } catch { }
             return;
         }
+        if (_suppressShopRefresh) return;
         RefreshBalances();
         BuildSkinCards();
     }
@@ -48,6 +50,7 @@ public partial class ShopForm : BaseForm
             try { BeginInvoke(RefreshBalances); } catch { }
             return;
         }
+        if (_suppressShopRefresh) return;
 
         int coins = SessionService.Instance.CurrentUser?.Coins ?? 0;
         lblCoinsBalance.Text = $"Xu: {coins:N0}";
@@ -297,23 +300,35 @@ public partial class ShopForm : BaseForm
             return;
         }
 
-        ShowLoading(true);
-        var reward = await GameApiService.Instance.OpenLootboxAsync(box.Id);
-        ShowLoading(false);
-
-        if (reward == null)
+        _suppressShopRefresh = true;
+        try
         {
-            ShowError(GameApiService.Instance.LastError ?? "Không thể mở hòm trên máy chủ!");
-            return;
-        }
+            ShowLoading(true);
+            var reward = await GameApiService.Instance.OpenLootboxAsync(box.Id);
+            ShowLoading(false);
 
-        SfxService.PlayBuy();
-        await ShowRewardDialogAsync(box, reward);
+            if (reward == null)
+            {
+                ShowError(GameApiService.Instance.LastError ?? "Không thể mở hòm trên máy chủ!");
+                return;
+            }
+
+            SfxService.PlayBuy();
+            await ShowRewardDialogAsync(box, reward);
+        }
+        finally
+        {
+            ShowLoading(false);
+            _suppressShopRefresh = false;
+            RefreshBalances();
+            BuildSkinCards();
+        }
     }
 
     private async Task ShowRewardDialogAsync(LootboxDef box, LootboxReward reward)
     {
-        using var opener = new LootboxOpeningForm(box, reward, _previewRed, _previewBlue);
+        Rectangle coverBounds = new Rectangle(PointToScreen(Point.Empty), ClientSize);
+        using var opener = new LootboxOpeningForm(box, reward, _previewRed, _previewBlue, coverBounds);
         opener.ShowDialog(this);
 
         if (opener.EquipSelected && reward.IsSkin && reward.Skin != null && !reward.IsDuplicate)
