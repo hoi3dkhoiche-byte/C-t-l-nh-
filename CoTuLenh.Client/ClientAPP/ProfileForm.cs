@@ -13,6 +13,32 @@ public partial class ProfileForm : BaseForm
     private void ProfileForm_Load(object? sender, EventArgs e)
     {
         LoadUserData();
+        _ = RefreshAvatarAsync();
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        var old = picAvatar.Image;
+        picAvatar.Image = null;
+        old?.Dispose();
+        base.OnFormClosed(e);
+    }
+
+    private async Task RefreshAvatarAsync()
+    {
+        var user = SessionService.Instance.CurrentUser;
+        Bitmap? bmp = await AvatarService.LoadUserAvatarAsync(user);
+        if (IsDisposed)
+        {
+            bmp?.Dispose();
+            return;
+        }
+
+        bmp ??= AvatarService.CreateDefaultInitialBitmap(user?.Username, 116);
+        var old = picAvatar.Image;
+        picAvatar.Image = bmp;
+        picAvatar.SizeMode = PictureBoxSizeMode.Zoom;
+        old?.Dispose();
     }
 
     private void LoadUserData()
@@ -32,22 +58,13 @@ public partial class ProfileForm : BaseForm
         }
     }
 
-    private void btnChangeAvatar_Click(object? sender, EventArgs e)
+    private async void btnChangeAvatar_Click(object? sender, EventArgs e)
     {
-        using var ofd = new OpenFileDialog();
-        ofd.Filter = "Image Files|*.jpg;*.jpeg;*.png;*.bmp";
-        if (ofd.ShowDialog() == DialogResult.OK)
+        using var picker = new AvatarPickerForm();
+        if (picker.ShowDialog(this) == DialogResult.OK)
         {
-            try
-            {
-                picAvatar.Image = Image.FromFile(ofd.FileName);
-                picAvatar.SizeMode = PictureBoxSizeMode.Zoom;
-                ShowSuccess("Đã cập nhật ảnh đại diện!");
-            }
-            catch (Exception ex)
-            {
-                ShowError($"Không thể tải ảnh: {ex.Message}");
-            }
+            await RefreshAvatarAsync();
+            ShowSuccess("Đã cập nhật ảnh đại diện!");
         }
     }
 

@@ -52,6 +52,8 @@ public partial class LobbyForm : BaseForm
     private float _quickJoinBoostPhase = 0f;
     private float _quickJoinFirePhase = 0f;
     private Image? _bgImage;
+    private Bitmap? _profileAvatarBitmap;
+    private string? _profileAvatarKey;
 
     private bool _isQuickMatching = false;
     private DateTime _quickMatchStartedAt;
@@ -590,6 +592,9 @@ public partial class LobbyForm : BaseForm
         _newsTimer.Dispose();
         _bgImage?.Dispose();
         _bgImage = null;
+        _profileAvatarBitmap?.Dispose();
+        _profileAvatarBitmap = null;
+        _profileAvatarKey = null;
         foreach (var w in _widgets)
         {
             w.DisposeResources();
@@ -607,6 +612,37 @@ public partial class LobbyForm : BaseForm
             try { BeginInvoke(UpdateUserInfoDisplay); } catch { }
             return;
         }
+        _ = RefreshProfileAvatarAsync();
+        InvalidateAllWidgetContent();
+        Invalidate();
+    }
+
+    private async Task RefreshProfileAvatarAsync()
+    {
+        var user = SessionService.Instance.CurrentUser;
+        string key = AvatarService.GetAvatarCacheKey(user);
+        if (string.Equals(key, _profileAvatarKey, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _profileAvatarKey = key;
+        var bmp = await AvatarService.LoadUserAvatarAsync(user);
+        if (IsDisposed)
+        {
+            bmp?.Dispose();
+            return;
+        }
+
+        if (!string.Equals(key, _profileAvatarKey, StringComparison.Ordinal))
+        {
+            bmp?.Dispose();
+            return;
+        }
+
+        var old = _profileAvatarBitmap;
+        _profileAvatarBitmap = bmp;
+        old?.Dispose();
         InvalidateAllWidgetContent();
         Invalidate();
     }
@@ -1390,19 +1426,33 @@ public partial class LobbyForm : BaseForm
         double winRate = user?.WinRate ?? 0;
 
         var avatarRect = new RectangleF(20, 26, 86, 86);
-        using (var avBrush = new LinearGradientBrush(avatarRect, Color.FromArgb(88, 102, 72), Color.FromArgb(46, 54, 38), LinearGradientMode.ForwardDiagonal))
+        if (_profileAvatarBitmap != null)
         {
-            g.FillEllipse(avBrush, avatarRect);
+            var state = g.Save();
+            using var clipPath = new GraphicsPath();
+            clipPath.AddEllipse(avatarRect);
+            g.SetClip(clipPath, CombineMode.Intersect);
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.DrawImage(_profileAvatarBitmap, avatarRect);
+            g.Restore(state);
+        }
+        else
+        {
+            using (var avBrush = new LinearGradientBrush(avatarRect, Color.FromArgb(88, 102, 72), Color.FromArgb(46, 54, 38), LinearGradientMode.ForwardDiagonal))
+            {
+                g.FillEllipse(avBrush, avatarRect);
+            }
+            using var initFont = CreateHudFont(28F, FontStyle.Bold);
+            using var initBrush = new SolidBrush(Color.White);
+            var sfCenter = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+            g.DrawString(initial, initFont, initBrush, avatarRect, sfCenter);
         }
         using (var avPen = new Pen(Color.FromArgb(200, 212, 175, 75), 2f))
         {
             g.DrawEllipse(avPen, avatarRect);
         }
 
-        using var initFont = CreateHudFont(28F, FontStyle.Bold);
         using var whiteBrush = new SolidBrush(Color.White);
-        var sfCenter = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-        g.DrawString(initial, initFont, whiteBrush, avatarRect, sfCenter);
 
         using var nameFont = CreateHudFont(15F, FontStyle.Bold);
         using var metaFont = CreateHudFont(9.5F, FontStyle.Regular);

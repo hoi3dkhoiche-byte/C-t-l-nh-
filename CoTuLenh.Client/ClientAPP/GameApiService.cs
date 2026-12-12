@@ -432,6 +432,85 @@ public class GameApiService
         }
     }
 
+    public async Task<UserModel?> SelectPresetAvatarAsync(string avatarId)
+    {
+        LastError = null;
+        try
+        {
+            var payload = new { avatar_id = avatarId };
+            var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+            using var req = CreateRequest(HttpMethod.Post, "profile/avatar", content);
+            using var res = await _client.SendAsync(req);
+            var body = await res.Content.ReadAsStringAsync();
+
+            if (!res.IsSuccessStatusCode)
+            {
+                LastError = ExtractApiError(body, $"Không thể cập nhật avatar (HTTP {(int)res.StatusCode}).");
+                return null;
+            }
+
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.TryGetProperty("user", out var userElem))
+            {
+                var user = userElem.Deserialize<UserModel>(jsonOptions);
+                if (user != null)
+                {
+                    SessionService.Instance.SetCurrentUser(user, SessionService.Instance.Token);
+                    return user;
+                }
+            }
+
+            LastError = "Máy chủ không trả về thông tin người dùng.";
+            return null;
+        }
+        catch (Exception ex)
+        {
+            LastError = $"Không kết nối được máy chủ: {ex.Message}";
+            return null;
+        }
+    }
+
+    public async Task<UserModel?> UploadAvatarAsync(byte[] pngBytes, string fileName = "avatar.png")
+    {
+        LastError = null;
+        try
+        {
+            using var form = new MultipartFormDataContent();
+            using var fileContent = new ByteArrayContent(pngBytes);
+            fileContent.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+            form.Add(fileContent, "file", fileName);
+
+            using var req = CreateRequest(HttpMethod.Post, "profile/avatar/upload", form);
+            using var res = await _client.SendAsync(req);
+            var body = await res.Content.ReadAsStringAsync();
+
+            if (!res.IsSuccessStatusCode)
+            {
+                LastError = ExtractApiError(body, $"Không thể tải ảnh đại diện lên (HTTP {(int)res.StatusCode}).");
+                return null;
+            }
+
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.TryGetProperty("user", out var userElem))
+            {
+                var user = userElem.Deserialize<UserModel>(jsonOptions);
+                if (user != null)
+                {
+                    SessionService.Instance.SetCurrentUser(user, SessionService.Instance.Token);
+                    return user;
+                }
+            }
+
+            LastError = "Máy chủ không trả về thông tin người dùng.";
+            return null;
+        }
+        catch (Exception ex)
+        {
+            LastError = $"Không kết nối được máy chủ: {ex.Message}";
+            return null;
+        }
+    }
+
     private static string ExtractApiError(string body, string fallback)
     {
         try

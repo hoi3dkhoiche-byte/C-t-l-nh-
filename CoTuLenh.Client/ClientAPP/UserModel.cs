@@ -21,6 +21,10 @@ public class UserModel
     [JsonPropertyName("elo_rating")]
     public int EloRating { get; set; } = 1200;
 
+    [JsonPropertyName("avatar_id")]
+    public string AvatarId { get; set; } = "default";
+
+    [JsonPropertyName("avatar_url")]
     public string? AvatarUrl { get; set; }
     public int Wins { get; set; } = 0;
     public int Losses { get; set; } = 0;

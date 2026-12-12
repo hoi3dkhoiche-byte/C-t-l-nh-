@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 import certifi
 from dotenv import load_dotenv
 from flask import Flask, jsonify, request, send_from_directory
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 from flask_migrate import Migrate
 from flask_socketio import SocketIO, join_room, leave_room, emit
 from sqlalchemy import inspect, text
@@ -562,10 +562,11 @@ def serialize_user_profile(user, include_reputation: bool = False) -> dict:
 # AVATAR: chọn từ bộ có sẵn hoặc upload ảnh
 # =============================================================================
 AVATAR_PRESETS = {
-    "default", "commander", "infantry", "militia", "engineer", "tank",
+    "default", "pfp1", "pfp2", "pfp3", "pfp4", "pfp5",
+    "commander", "infantry", "militia", "engineer", "tank",
     "artillery", "anti_air", "missile", "air_force", "navy", "headquarter",
 }
-AVATAR_DIR = Path(os.getenv("AVATAR_DIR", "/app/uploads/avatars"))
+AVATAR_DIR = Path(os.getenv("AVATAR_DIR", str(BASE_DIR / "uploads" / "avatars"))).resolve()
 AVATAR_MAX_BYTES = 2 * 1024 * 1024
 AVATAR_SIZE = 256
 
@@ -600,7 +601,7 @@ def choose_preset_avatar():
     remove_avatar_file(user)
     user.avatar_id = avatar_id
     db.session.commit()
-    return jsonify({"user": serialize_user_profile(user)}), 200
+    return jsonify({"user": serialize_user_profile(user, include_reputation=True)}), 200
 
 
 @app.post("/api/profile/avatar/upload")
@@ -625,11 +626,13 @@ def upload_avatar():
             return jsonify({"error": "Chỉ nhận ảnh PNG, JPG hoặc WEBP"}), 400
         if img.width * img.height > 40_000_000:
             return jsonify({"error": "Ảnh quá lớn"}), 400
-        img = img.convert("RGB")
+        img = ImageOps.exif_transpose(img).convert("RGB")
         side = min(img.width, img.height)
         left = (img.width - side) // 2
         top = (img.height - side) // 2
-        img = img.crop((left, top, left + side, top + side)).resize((AVATAR_SIZE, AVATAR_SIZE))
+        img = img.crop((left, top, left + side, top + side)).resize(
+            (AVATAR_SIZE, AVATAR_SIZE), Image.Resampling.LANCZOS
+        )
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
         return jsonify({"error": "File không phải ảnh hợp lệ"}), 400
 
@@ -640,7 +643,7 @@ def upload_avatar():
     remove_avatar_file(user)
     user.avatar_file = filename
     db.session.commit()
-    return jsonify({"user": serialize_user_profile(user)}), 200
+    return jsonify({"user": serialize_user_profile(user, include_reputation=True)}), 200
 
 
 @app.get("/api/avatars/<path:filename>")
