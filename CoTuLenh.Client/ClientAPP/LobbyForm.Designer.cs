@@ -22,7 +22,7 @@ partial class LobbyForm
         // LobbyForm
         //
         ClientSize = new Size(1280, 720);
-        MinimumSize = new Size(1024, 600);
+        MinimumSize = new Size(800, 480);
         BackColor = Color.FromArgb(11, 16, 27);
         Text = "Cờ Tư Lệnh Online - Trang Chủ";
 

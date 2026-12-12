@@ -78,6 +78,51 @@ public partial class LobbyForm : BaseForm
         ("HỆ THỐNG UY TÍN", "Giữ Vững Điểm Thái Độ 10/10", "Hoàn thành trọn vẹn các ván đấu để duy trì điểm uy tín cao và mở khóa đặc quyền phòng VIP.")
     };
 
+    private const float DesignWidth = 1280f;
+    private const float DesignHeight = 720f;
+
+    private float GetLayoutScale()
+    {
+        if (ClientSize.Width <= 0 || ClientSize.Height <= 0) return 1f;
+        return MathF.Max(0.4f, MathF.Min(ClientSize.Width / DesignWidth, ClientSize.Height / DesignHeight));
+    }
+
+    private static Font CreateHudFont(float basePointSizeAt96Dpi, FontStyle style = FontStyle.Regular, float scale = 1f)
+    {
+        // 1pt at 96 DPI = 96/72 = 4/3 px. Using GraphicsUnit.Pixel locks font size to the
+        // 1280x720 virtual HUD space so fonts scale strictly with screen/window resolution
+        // and never double-scale with Windows DPI (125%, 150%, 200%).
+        float px = MathF.Max(1f, basePointSizeAt96Dpi * (96f / 72f) * scale);
+        return new Font("Segoe UI", px, style, GraphicsUnit.Pixel);
+    }
+
+    private void ApplyResponsiveWindowSize()
+    {
+        var wa = Screen.FromControl(this).WorkingArea;
+        int chromeW = Math.Max(0, Size.Width - ClientSize.Width);
+        int chromeH = Math.Max(0, Size.Height - ClientSize.Height);
+
+        int maxClientW = Math.Max(MinimumSize.Width - chromeW, (int)(wa.Width * 0.94f) - chromeW);
+        int maxClientH = Math.Max(MinimumSize.Height - chromeH, (int)(wa.Height * 0.94f) - chromeH);
+
+        float scale = MathF.Min(maxClientW / DesignWidth, maxClientH / DesignHeight);
+        int targetClientW = Math.Max(MinimumSize.Width - chromeW, (int)MathF.Round(DesignWidth * scale));
+        int targetClientH = Math.Max(MinimumSize.Height - chromeH, (int)MathF.Round(DesignHeight * scale));
+
+        ClientSize = new Size(targetClientW, targetClientH);
+        Location = new Point(
+            wa.Left + Math.Max(0, (wa.Width - Width) / 2),
+            wa.Top + Math.Max(0, (wa.Height - Height) / 2));
+    }
+
+    private void LobbyForm_Resize(object? sender, EventArgs e)
+    {
+        _blurredLobbyCache?.Dispose();
+        _blurredLobbyCache = null;
+        _blurredCacheSize = Size.Empty;
+        Invalidate();
+    }
+
     public LobbyForm()
     {
         _activeInstance = this;
@@ -103,6 +148,7 @@ public partial class LobbyForm : BaseForm
 
         this.Load += LobbyForm_Load;
         this.FormClosed += LobbyForm_FormClosed;
+        this.Resize += LobbyForm_Resize;
         this.MouseMove += LobbyForm_MouseMove;
         this.MouseLeave += LobbyForm_MouseLeave;
         this.MouseDown += LobbyForm_MouseDown;
@@ -395,6 +441,7 @@ public partial class LobbyForm : BaseForm
 
     private async void LobbyForm_Load(object? sender, EventArgs e)
     {
+        ApplyResponsiveWindowSize();
         this.Text = $"Cờ Tư Lệnh Online - Trang Chủ ({ServerConfig.BaseUrl})";
         _ = RealtimeService.Instance.ConnectAsync();
         await RefreshLobbyStateAfterReturnAsync();
@@ -734,7 +781,7 @@ public partial class LobbyForm : BaseForm
         DrawTacticalBackground(g);
         DrawBattlefieldAtmosphere(g, foreground: false);
 
-        float layoutScale = MathF.Min(ClientSize.Width / 1280f, ClientSize.Height / 720f);
+        float layoutScale = GetLayoutScale();
         _camera.Fov = 960f * layoutScale;
         _camera.Distance = 960f * layoutScale;
         _camera.ViewportCenter = new PointF(ClientSize.Width * 0.5f, ClientSize.Height * 0.5f);
@@ -788,9 +835,10 @@ public partial class LobbyForm : BaseForm
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
 
+        float layoutScale = GetLayoutScale();
         int w = ClientSize.Width;
         int h = ClientSize.Height;
-        int bandH = 128;
+        int bandH = Math.Max(64, (int)MathF.Round(128f * layoutScale));
         int bandY = (h - bandH) / 2;
         var bandRect = new Rectangle(0, bandY, w, bandH);
 
@@ -798,27 +846,28 @@ public partial class LobbyForm : BaseForm
         {
             g.FillRectangle(bandBrush, bandRect);
         }
-        using (var topPen = new Pen(Color.FromArgb(215, 220, 168, 58), 2f))
-        using (var botPen = new Pen(Color.FromArgb(215, 185, 58, 52), 2f))
+        using (var topPen = new Pen(Color.FromArgb(215, 220, 168, 58), 2f * layoutScale))
+        using (var botPen = new Pen(Color.FromArgb(215, 185, 58, 52), 2f * layoutScale))
         {
             g.DrawLine(topPen, 0, bandY, w, bandY);
             g.DrawLine(botPen, 0, bandY + bandH, w, bandY + bandH);
         }
 
+        float padX = 20f * layoutScale;
         var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-        using var titleFont = new Font("Segoe UI", 28F, FontStyle.Bold);
+        using var titleFont = CreateHudFont(28F, FontStyle.Bold, layoutScale);
         using var shadowBrush = new SolidBrush(Color.FromArgb(200, 0, 0, 0));
         using var titleBrush = new SolidBrush(Color.FromArgb(255, 215, 96));
 
-        var titleRect = new RectangleF(20, bandY + 18, w - 40, 56);
-        var shadowRect = new RectangleF(titleRect.X + 2, titleRect.Y + 3, titleRect.Width, titleRect.Height);
+        var titleRect = new RectangleF(padX, bandY + 18f * layoutScale, w - padX * 2f, 56f * layoutScale);
+        var shadowRect = new RectangleF(titleRect.X + 2f * layoutScale, titleRect.Y + 3f * layoutScale, titleRect.Width, titleRect.Height);
         g.DrawString("ĐANG TRÊN CHIẾN TRẬN", titleFont, shadowBrush, shadowRect, sf);
         g.DrawString("ĐANG TRÊN CHIẾN TRẬN", titleFont, titleBrush, titleRect, sf);
 
-        using var subFont = new Font("Segoe UI", 10.5F, FontStyle.Regular);
+        using var subFont = CreateHudFont(10.5F, FontStyle.Regular, layoutScale);
         using var subBrush = new SolidBrush(Color.FromArgb(215, 214, 220, 226));
         g.DrawString("Sảnh chính đã được khóa — Hoàn thành hoặc thoát trận đấu để tiếp tục",
-            subFont, subBrush, new RectangleF(20, bandY + 76, w - 40, 32), sf);
+            subFont, subBrush, new RectangleF(padX, bandY + 76f * layoutScale, w - padX * 2f, 32f * layoutScale), sf);
     }
 
     private void LoadBackgroundImage()
@@ -1008,7 +1057,7 @@ public partial class LobbyForm : BaseForm
             g.DrawArc(pen, cx - 2.5f, cy + 5, 5, 4, 0, 180);
         }
 
-        using var lblFont = new Font("Segoe UI", 7.5F, FontStyle.Bold);
+        using var lblFont = CreateHudFont(7.5F, FontStyle.Bold);
         using var lblBrush = new SolidBrush(Color.FromArgb(225, 235, 245));
         var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
         g.DrawString(label, lblFont, lblBrush, new RectangleF(0, r.Height * 0.56f, r.Width, r.Height * 0.38f), sf);
@@ -1023,9 +1072,9 @@ public partial class LobbyForm : BaseForm
         using var ringPen = new Pen(Color.FromArgb(200, rank.PrimaryColor), 3f);
         g.DrawEllipse(ringPen, 9, 9, r.Width - 18, r.Height - 18);
 
-        using var lblFont = new Font("Segoe UI", 8.2F, FontStyle.Bold);
-        using var valFont = new Font("Segoe UI", 21F, FontStyle.Bold);
-        using var tierFont = new Font("Segoe UI", 7.6F, FontStyle.Bold);
+        using var lblFont = CreateHudFont(8.2F, FontStyle.Bold);
+        using var valFont = CreateHudFont(21F, FontStyle.Bold);
+        using var tierFont = CreateHudFont(7.6F, FontStyle.Bold);
         using var lblBrush = new SolidBrush(Color.FromArgb(220, 226, 232));
         using var valBrush = new SolidBrush(Color.White);
         using var tierBrush = new SolidBrush(rank.PrimaryColor);
@@ -1061,8 +1110,8 @@ public partial class LobbyForm : BaseForm
             g.FillRectangle(podBrush, 24, 27, 4, 13);
         }
 
-        using var titleFont = new Font("Segoe UI", 10.2F, FontStyle.Bold);
-        using var subFont = new Font("Segoe UI", 7.8F, FontStyle.Regular);
+        using var titleFont = CreateHudFont(10.2F, FontStyle.Bold);
+        using var subFont = CreateHudFont(7.8F, FontStyle.Regular);
         using var titleBrush = new SolidBrush(podiumColor);
         using var subBrush = new SolidBrush(Color.FromArgb(195, 222, 250));
 
@@ -1080,7 +1129,7 @@ public partial class LobbyForm : BaseForm
             g.DrawRectangle(pillPen, pillRect.X, pillRect.Y, pillRect.Width, pillRect.Height);
         }
 
-        using var arrowFont = new Font("Segoe UI", 12F, FontStyle.Bold);
+        using var arrowFont = CreateHudFont(12F, FontStyle.Bold);
         using var arrowBrush = new SolidBrush(Color.White);
         var sfCenter = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
         g.DrawString("›", arrowFont, arrowBrush, new RectangleF(pillRect.X, pillRect.Y - 1, pillRect.Width, pillRect.Height), sfCenter);
@@ -1144,13 +1193,13 @@ public partial class LobbyForm : BaseForm
                 g.FillRectangle(badgeBg, badgeRect);
                 g.DrawRectangle(badgePen, badgeRect.X, badgeRect.Y, badgeRect.Width, badgeRect.Height);
             }
-            using var timerFont = new Font("Segoe UI", 9F, FontStyle.Bold);
+            using var timerFont = CreateHudFont(9F, FontStyle.Bold);
             using var timerBrush = new SolidBrush(Color.FromArgb(254, 226, 226));
             var sfTimer = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
             g.DrawString(timerText, timerFont, timerBrush, badgeRect, sfTimer);
 
-            using var cancelTitleFont = new Font("Segoe UI", 16.5F, FontStyle.Bold);
-            using var cancelSubFont = new Font("Segoe UI", 8.8F, FontStyle.Regular);
+            using var cancelTitleFont = CreateHudFont(16.5F, FontStyle.Bold);
+            using var cancelSubFont = CreateHudFont(8.8F, FontStyle.Regular);
             using var cancelTitleBrush = new SolidBrush(Color.FromArgb(254, 202, 202));
             using var cancelSubBrush = new SolidBrush(Color.FromArgb(245, 208, 208));
 
@@ -1160,8 +1209,8 @@ public partial class LobbyForm : BaseForm
             return;
         }
 
-        using var titleFont = new Font("Segoe UI", 16.5F, FontStyle.Bold);
-        using var subFont = new Font("Segoe UI", 9F, FontStyle.Regular);
+        using var titleFont = CreateHudFont(16.5F, FontStyle.Bold);
+        using var subFont = CreateHudFont(9F, FontStyle.Regular);
         using var titleBrush = new SolidBrush(Color.FromArgb(255, 232, 130));
         using var subBrush = new SolidBrush(Color.FromArgb(235, 225, 195));
 
@@ -1172,7 +1221,7 @@ public partial class LobbyForm : BaseForm
         if (animOn && h > 0.05f)
         {
             float chevronShift = ((_quickJoinBoostPhase * 18f) % 10f);
-            using var chevFont = new Font("Segoe UI", 14F, FontStyle.Bold);
+            using var chevFont = CreateHudFont(14F, FontStyle.Bold);
             using var chevBrush = new SolidBrush(Color.FromArgb(Math.Clamp((int)(h * 240), 0, 255), 255, 240, 165));
             g.DrawString("»", chevFont, chevBrush, new PointF(r.Width - 42 + chevronShift, 24));
         }
@@ -1264,8 +1313,8 @@ public partial class LobbyForm : BaseForm
 
     private static void DrawActionSubCard(Graphics g, RectangleF r, string title, string sub, Color accent)
     {
-        using var titleFont = new Font("Segoe UI", 9.5F, FontStyle.Bold);
-        using var subFont = new Font("Segoe UI", 7.6F, FontStyle.Regular);
+        using var titleFont = CreateHudFont(9.5F, FontStyle.Bold);
+        using var subFont = CreateHudFont(7.6F, FontStyle.Regular);
         using var titleBrush = new SolidBrush(accent);
         using var subBrush = new SolidBrush(Color.FromArgb(200, 220, 235));
 
@@ -1287,8 +1336,8 @@ public partial class LobbyForm : BaseForm
             g.DrawEllipse(coinPen, 18, 15, 20, 20);
         }
 
-        using var valFont = new Font("Segoe UI", 11F, FontStyle.Bold);
-        using var subFont = new Font("Segoe UI", 9.5F, FontStyle.Bold);
+        using var valFont = CreateHudFont(11F, FontStyle.Bold);
+        using var subFont = CreateHudFont(9.5F, FontStyle.Bold);
         using var coinBrush = new SolidBrush(Color.FromArgb(242, 204, 88));
         using var winBrush = new SolidBrush(Color.FromArgb(212, 218, 224));
 
@@ -1299,7 +1348,7 @@ public partial class LobbyForm : BaseForm
 
     private static void DrawTopUpButtonFront(Graphics g, RectangleF r, Hud3DWidget w)
     {
-        using var btnFont = new Font("Segoe UI", 9.5F, FontStyle.Bold);
+        using var btnFont = CreateHudFont(9.5F, FontStyle.Bold);
         using var btnBrush = new SolidBrush(Color.White);
         var sfCenter = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
         g.DrawString("+ NẠP XU", btnFont, btnBrush, r, sfCenter);
@@ -1319,9 +1368,9 @@ public partial class LobbyForm : BaseForm
             g.DrawArc(fgArc, arcRect, -90f, 360f * ratio);
         }
 
-        using var lblFont = new Font("Segoe UI", 8.5F, FontStyle.Bold);
-        using var valFont = new Font("Segoe UI", 22F, FontStyle.Bold);
-        using var subFont = new Font("Segoe UI", 8F, FontStyle.Regular);
+        using var lblFont = CreateHudFont(8.5F, FontStyle.Bold);
+        using var valFont = CreateHudFont(22F, FontStyle.Bold);
+        using var subFont = CreateHudFont(8F, FontStyle.Regular);
         using var lblBrush = new SolidBrush(Color.FromArgb(186, 218, 162));
         using var valBrush = new SolidBrush(Color.White);
         using var subBrush = new SolidBrush(Color.FromArgb(204, 212, 204));
@@ -1350,14 +1399,14 @@ public partial class LobbyForm : BaseForm
             g.DrawEllipse(avPen, avatarRect);
         }
 
-        using var initFont = new Font("Segoe UI", 28F, FontStyle.Bold);
+        using var initFont = CreateHudFont(28F, FontStyle.Bold);
         using var whiteBrush = new SolidBrush(Color.White);
         var sfCenter = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
         g.DrawString(initial, initFont, whiteBrush, avatarRect, sfCenter);
 
-        using var nameFont = new Font("Segoe UI", 15F, FontStyle.Bold);
-        using var metaFont = new Font("Segoe UI", 9.5F, FontStyle.Regular);
-        using var linkFont = new Font("Segoe UI", 9F, FontStyle.Bold);
+        using var nameFont = CreateHudFont(15F, FontStyle.Bold);
+        using var metaFont = CreateHudFont(9.5F, FontStyle.Regular);
+        using var linkFont = CreateHudFont(9F, FontStyle.Bold);
         using var metaBrush = new SolidBrush(Color.FromArgb(194, 200, 206));
         using var linkBrush = new SolidBrush(Color.FromArgb(234, 194, 88));
 
@@ -1395,8 +1444,8 @@ public partial class LobbyForm : BaseForm
         g.DrawLine(pen, ix, iy - 6.5f, ix, iy);
         g.DrawLine(pen, ix, iy, ix + 5.5f, iy);
 
-        using var titleFont = new Font("Segoe UI", 12F, FontStyle.Bold);
-        using var subFont = new Font("Segoe UI", 8.5F, FontStyle.Regular);
+        using var titleFont = CreateHudFont(12F, FontStyle.Bold);
+        using var subFont = CreateHudFont(8.5F, FontStyle.Regular);
         using var titleBrush = new SolidBrush(accent);
         using var subBrush = new SolidBrush(Color.FromArgb(190, 196, 202));
 
@@ -1424,8 +1473,8 @@ public partial class LobbyForm : BaseForm
             g.DrawLine(pen, ix - 4, iy + 5, ix + 4, iy + 5);
         }
 
-        using var titleFont = new Font("Segoe UI", 12F, FontStyle.Bold);
-        using var subFont = new Font("Segoe UI", 8.5F, FontStyle.Regular);
+        using var titleFont = CreateHudFont(12F, FontStyle.Bold);
+        using var subFont = CreateHudFont(8.5F, FontStyle.Regular);
         using var titleBrush = new SolidBrush(accent);
         using var subBrush = new SolidBrush(Color.FromArgb(195, 212, 232));
 
@@ -1438,10 +1487,10 @@ public partial class LobbyForm : BaseForm
     {
         var slide = _newsSlides[_newsIndex];
 
-        using var tagFont = new Font("Segoe UI", 8.5F, FontStyle.Bold);
-        using var titleFont = new Font("Segoe UI", 14.5F, FontStyle.Bold);
-        using var bodyFont = new Font("Segoe UI", 10F, FontStyle.Regular);
-        using var hintFont = new Font("Segoe UI", 8.2F, FontStyle.Italic);
+        using var tagFont = CreateHudFont(8.5F, FontStyle.Bold);
+        using var titleFont = CreateHudFont(14.5F, FontStyle.Bold);
+        using var bodyFont = CreateHudFont(10F, FontStyle.Regular);
+        using var hintFont = CreateHudFont(8.2F, FontStyle.Italic);
 
         using var tagBrush = new SolidBrush(Color.FromArgb(234, 194, 88));
         using var titleBrush = new SolidBrush(Color.White);

@@ -102,6 +102,7 @@ public class Hud3DWidget
     // Offscreen source & perspective-warped bitmap caches
     private int _contentVersion = 1;
     private int _cachedSourceVersion = -1;
+    private int _cachedSupersample = -1;
     private Bitmap? _sourceBitmap;
     private byte[]? _sourcePixels;
     private int _sourceW;
@@ -259,7 +260,7 @@ public class Hud3DWidget
 
         if (CustomFrontDraw != null)
         {
-            DrawFrontContentWithHomography(g, poly[0], poly[1], poly[2], poly[3]);
+            DrawFrontContentWithHomography(g, poly[0], poly[1], poly[2], poly[3], layoutScale);
         }
 
         DrawHoverCornerHighlights(g, poly);
@@ -286,7 +287,7 @@ public class Hud3DWidget
             PointF tr = cam.Project(TransformOnSharedPlane(halfW, -halfH, layoutScale));
             PointF br = cam.Project(TransformOnSharedPlane(halfW, halfH, layoutScale));
             PointF bl = cam.Project(TransformOnSharedPlane(-halfW, halfH, layoutScale));
-            DrawFrontContentWithHomography(g, tl, tr, br, bl);
+            DrawFrontContentWithHomography(g, tl, tr, br, bl, layoutScale);
         }
     }
 
@@ -375,23 +376,25 @@ public class Hud3DWidget
     private static PointF Lerp(PointF a, PointF b, float t) =>
         new(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t);
 
-    private void EnsureSourceBitmap()
+    private void EnsureSourceBitmap(float layoutScale)
     {
-        if (_sourceBitmap != null && _cachedSourceVersion == _contentVersion)
+        int supersample = Math.Clamp((int)MathF.Ceiling(MathF.Max(1f, layoutScale) * 2f), 2, 4);
+        if (_sourceBitmap != null && _cachedSourceVersion == _contentVersion && _cachedSupersample == supersample)
             return;
 
         _sourceBitmap?.Dispose();
-        _sourceW = Math.Max(4, (int)MathF.Ceiling(Width * 2f));
-        _sourceH = Math.Max(4, (int)MathF.Ceiling(Height * 2f));
+        _sourceW = Math.Max(4, (int)MathF.Ceiling(Width * supersample));
+        _sourceH = Math.Max(4, (int)MathF.Ceiling(Height * supersample));
 
         var bmp = new Bitmap(_sourceW, _sourceH, PixelFormat.Format32bppArgb);
+        bmp.SetResolution(96f, 96f);
         using (var sg = Graphics.FromImage(bmp))
         {
             sg.Clear(Color.Transparent);
             sg.SmoothingMode = SmoothingMode.AntiAlias;
             sg.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             sg.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            sg.ScaleTransform(2f, 2f);
+            sg.ScaleTransform(supersample, supersample);
             CustomFrontDraw?.Invoke(sg, new RectangleF(0, 0, Width, Height), this);
         }
 
@@ -405,6 +408,8 @@ public class Hud3DWidget
         _sourceBitmap = bmp;
         _sourcePixels = pixels;
         _cachedSourceVersion = _contentVersion;
+        _cachedSupersample = supersample;
+        _cachedWarpVersion = -1;
     }
 
     private bool QuadMatches(PointF[] quad)
@@ -421,9 +426,9 @@ public class Hud3DWidget
         return true;
     }
 
-    private void DrawFrontContentWithHomography(Graphics g, PointF p0, PointF p1, PointF p2, PointF p3)
+    private void DrawFrontContentWithHomography(Graphics g, PointF p0, PointF p1, PointF p2, PointF p3, float layoutScale)
     {
-        EnsureSourceBitmap();
+        EnsureSourceBitmap(layoutScale);
         if (_sourcePixels == null) return;
 
         var quad = new[] { p0, p1, p2, p3 };
@@ -455,7 +460,7 @@ public class Hud3DWidget
         int dstH = (int)(maxY - minY) + 1;
         outBounds = new RectangleF(minX, minY, dstW, dstH);
 
-        if (dstW <= 1 || dstH <= 1 || dstW > 2400 || dstH > 1600)
+        if (dstW <= 1 || dstH <= 1 || dstW > 4096 || dstH > 4096)
             return null;
 
         float x0 = p0.X - minX, y0 = p0.Y - minY;
