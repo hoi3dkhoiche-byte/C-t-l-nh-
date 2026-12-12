@@ -16,4 +16,4 @@ COPY . .
 
 EXPOSE 5000
 
-CMD ["sh", "-c", "if [ \"${RUN_MIGRATIONS:-1}\" = \"1\" ]; then flask --app main db upgrade; fi && exec gunicorn -k gthread --workers 1 --threads 100 --timeout 120 --bind 0.0.0.0:5000 main:app"]
+CMD ["sh", "-c", "if [ \"${RUN_MIGRATIONS:-1}\" = \"1\" ]; then flask --app main db upgrade; fi && flask --app main close-orphaned-rooms && exec gunicorn -k gthread --workers 1 --threads 100 --timeout 120 --bind 0.0.0.0:5000 main:app"]

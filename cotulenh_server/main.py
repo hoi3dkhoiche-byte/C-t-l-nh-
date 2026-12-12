@@ -1850,9 +1850,17 @@ def close_orphaned_rooms():
                 for room in stale:
                     room.status = "closed"
                 db.session.commit()
-    except SQLAlchemyError:
+            return len(stale)
+    except SQLAlchemyError as exc:
         db.session.rollback()
+        app.logger.warning("Không thể đóng phòng treo: %s", exc)
+        return 0
 
+
+@app.cli.command("close-orphaned-rooms")
+def close_orphaned_rooms_command():
+    """Chạy 1 lần lúc container khởi động, trước Gunicorn."""
+    print(f"Da dong {close_orphaned_rooms()} phong treo tu lan chay truoc")
 
 if __name__ == "__main__":
     close_orphaned_rooms()
