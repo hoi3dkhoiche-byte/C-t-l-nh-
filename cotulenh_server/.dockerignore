@@ -6,3 +6,4 @@ testcase/
 .env
 *.log
 *.db
+uploads/
