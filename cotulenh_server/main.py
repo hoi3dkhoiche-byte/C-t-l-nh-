@@ -298,6 +298,9 @@ APP_ENV, IS_PRODUCTION = resolve_app_env()
 
 app = Flask(__name__)
 app.config["JWT_SECRET_KEY"] = resolve_jwt_secret(is_production=IS_PRODUCTION)
+app.config["JWT_ACCESS_TOKEN_EXPIRES"] = timedelta(
+    hours=_env_int(os.environ, "JWT_ACCESS_TOKEN_EXPIRES_HOURS", 168)
+)
 jwt = JWTManager(app)
 bcrypt = Bcrypt(app)
 
@@ -1380,9 +1383,10 @@ def remove_from_room(sid, user_id, forfeit=False, room_code=None, reason="oppone
         state = room_states.pop(room_code, None)
         was_playing = state is not None and state["status"] == "playing"
         snapshot = dict(players)
-        if players["red"] == user_id:
+        if players["red"] == user_id or was_playing:
             active_rooms.pop(room_code, None)
             room_skins.pop(room_code, None)
+            pending_joins.pop(room_code, None)
             closed = True
             others = [s for s, rc in user_rooms.items() if rc == room_code]
             for s in others:
@@ -1552,10 +1556,19 @@ def turn_timeout(room_code, token):
     socketio.start_background_task(turn_timeout, room_code, new_token)
 
 def finish_game(room_code, players, winner, reason):
+    with rooms_lock:
+        active_rooms.pop(room_code, None)
+        room_skins.pop(room_code, None)
+        room_states.pop(room_code, None)
+        pending_joins.pop(room_code, None)
+        sids = [s for s, rc in user_rooms.items() if rc == room_code]
+        for s in sids:
+            user_rooms.pop(s, None)
+
     result = "red_win" if winner == "red" else "blue_win"
     room = Room.query.filter_by(room_code=room_code).first()
     if room is not None:
-        room.status = "waiting"
+        room.status = "closed"
     delta_red, delta_blue = record_match(room_code, players["red"], players["blue"], result)
     socketio.emit(
         "game_over",
@@ -1567,6 +1580,8 @@ def finish_game(room_code, players, winner, reason):
         },
         to=room_code,
     )
+    for s in sids:
+        leave_room(room_code, sid=s)
 
 
 @socketio.on("make_move")

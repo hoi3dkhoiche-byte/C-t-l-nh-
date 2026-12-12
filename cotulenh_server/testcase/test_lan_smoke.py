@@ -6,6 +6,8 @@ Run with the server virtual environment:
 This checks the server protocol, not two physical machines or the WinForms UI.
 """
 
+import base64
+import json
 import os
 from pathlib import Path
 import socket
@@ -329,6 +331,14 @@ class LanServerSmokeTest(LanServerFixture):
         self.assertEqual(game_over["reason"], "commander_captured")
         self.assertEqual(game_over["winner_id"], red_login["user"]["id"])
 
+        # Finished room must be closed immediately without requiring host logout or leave_room.
+        for token in (red_token, blue_token):
+            listed = self.api("GET", "/api/rooms", token)["rooms"]
+            self.assertNotIn(room, [entry["room_code"] for entry in listed])
+
+        red.emit("join_room", {"room_code": room})
+        self.assertEqual(red_events.wait("error")["code"], "ROOM_NOT_FOUND")
+
         # Leaving a finished match must not record the outcome twice.
         red.emit("leave_room", {})
         red_events.wait("room_left")
@@ -340,6 +350,38 @@ class LanServerSmokeTest(LanServerFixture):
             self.assertEqual(history[0]["elo_change"], delta)
             user = self.api("GET", "/api/auth/me", token)["user"]
             self.assertEqual(user["elo_rating"], 1200 + delta)
+
+        # Both players can immediately create and join a new room without reconnecting.
+        new_room = self.api("POST", "/api/rooms", red_token, expected=201)["room"]["room_code"]
+        red.emit("join_room", {"room_code": new_room})
+        self.assertEqual(red_events.wait("room_joined", 1)["room_code"], new_room)
+        blue.emit("join_room", {"room_code": new_room})
+        self.assertEqual(blue_events.wait("room_joined", 1)["room_code"], new_room)
+
+    def test_guest_forfeit_closes_room_and_frees_winner(self):
+        room, red_login, blue_login, red, blue, red_events, blue_events, _ = self.running_match("guest_forfeit")
+        blue.emit("leave_room", {})
+        over = red_events.wait("game_over")
+        self.assertEqual(over, blue_events.wait("game_over"))
+        self.assertEqual(over["result"], "red_win")
+        self.assertEqual(over["reason"], "opponent_left")
+        blue_events.wait("room_left")
+
+        # Winner (host) did not emit leave_room or disconnect, yet the room must be closed
+        # and the winner must be free to list rooms and join a new room.
+        listed = self.api("GET", "/api/rooms", red_login["access_token"])["rooms"]
+        self.assertNotIn(room, [entry["room_code"] for entry in listed])
+
+        new_room = self.api("POST", "/api/rooms", red_login["access_token"], expected=201)["room"]["room_code"]
+        red.emit("join_room", {"room_code": new_room})
+        self.assertEqual(red_events.wait("room_joined", 1)["room_code"], new_room)
+
+    def test_jwt_access_token_lifetime_exceeds_match_duration(self):
+        login = self.register_and_login("jwt_ttl")
+        payload_b64 = login["access_token"].split(".")[1]
+        payload_b64 += "=" * (-len(payload_b64) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(payload_b64))
+        self.assertGreaterEqual(payload["exp"] - payload["iat"], 24 * 3600)
 
 
 if __name__ == "__main__":
