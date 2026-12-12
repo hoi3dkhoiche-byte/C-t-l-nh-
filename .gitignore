@@ -59,6 +59,7 @@ CoTuLenh.Client/ClientAPP/remember.json
 .agent/
 .agents/
 .rollback/
+.report/
 
 # Local Word documents
 *.docx
