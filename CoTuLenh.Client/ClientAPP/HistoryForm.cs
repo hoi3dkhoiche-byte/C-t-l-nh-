@@ -96,6 +96,17 @@ public partial class HistoryForm : BaseForm
         _ = PreloadAvatarsAsync(_allMatches);
     }
 
+    private static (string AvatarId, string? AvatarUrl, string Username) ResolveMyAvatarInfo(MatchModel m)
+    {
+        var me = SessionService.Instance.CurrentUser;
+        string username = ResolveMyUsername(m);
+        string? avatarUrl = !string.IsNullOrWhiteSpace(m.MyAvatarUrl) ? m.MyAvatarUrl : me?.AvatarUrl;
+        string avatarId = AvatarService.IsPresetId(m.MyAvatarId)
+            ? m.MyAvatarId
+            : (me != null && AvatarService.IsPresetId(me.AvatarId) ? me.AvatarId : m.MyAvatarId);
+        return (avatarId, avatarUrl, username);
+    }
+
     private async Task PreloadAvatarsAsync(IEnumerable<MatchModel> matches)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -103,20 +114,21 @@ public partial class HistoryForm : BaseForm
 
         foreach (var m in matches)
         {
-            string myKey = BuildAvatarKey(m.MyAvatarId, m.MyAvatarUrl, m.MyUsername);
-            if (seen.Add(myKey) && !_avatarCache.ContainsKey(myKey) && _avatarLoading.TryAdd(myKey, true))
+            var myInfo = ResolveMyAvatarInfo(m);
+            string? myKey = BuildAvatarKey(myInfo.AvatarId, myInfo.AvatarUrl);
+            if (!string.IsNullOrEmpty(myKey) && seen.Add(myKey) && !_avatarCache.ContainsKey(myKey) && _avatarLoading.TryAdd(myKey, true))
             {
                 var myProxy = new UserModel
                 {
-                    Username = ResolveMyUsername(m),
-                    AvatarId = m.MyAvatarId,
-                    AvatarUrl = m.MyAvatarUrl
+                    Username = myInfo.Username,
+                    AvatarId = myInfo.AvatarId,
+                    AvatarUrl = myInfo.AvatarUrl
                 };
                 tasks.Add(FetchAndStoreAvatarAsync(myKey, myProxy));
             }
 
-            string oppKey = BuildAvatarKey(m.OpponentAvatarId, m.OpponentAvatarUrl, m.OpponentName);
-            if (seen.Add(oppKey) && !_avatarCache.ContainsKey(oppKey) && _avatarLoading.TryAdd(oppKey, true))
+            string? oppKey = BuildAvatarKey(m.OpponentAvatarId, m.OpponentAvatarUrl);
+            if (!string.IsNullOrEmpty(oppKey) && seen.Add(oppKey) && !_avatarCache.ContainsKey(oppKey) && _avatarLoading.TryAdd(oppKey, true))
             {
                 var oppProxy = new UserModel
                 {
@@ -138,15 +150,25 @@ public partial class HistoryForm : BaseForm
     {
         try
         {
-            var bmp = await AvatarService.LoadUserAvatarAsync(proxyUser);
-            bmp ??= AvatarService.CreateDefaultInitialBitmap(proxyUser.Username, 96);
-            if (IsDisposed)
+            using var raw = await Task.Run(() => AvatarService.LoadUserAvatarAsync(proxyUser));
+            if (raw == null || IsDisposed)
             {
-                bmp.Dispose();
                 return;
             }
 
-            _avatarCache[key] = bmp;
+            var thumb = AvatarService.CreateSquareThumbnail(raw, 96);
+            if (IsDisposed)
+            {
+                thumb.Dispose();
+                return;
+            }
+
+            _avatarCache.AddOrUpdate(key, thumb, (_, old) =>
+            {
+                old.Dispose();
+                return thumb;
+            });
+
             BeginInvoke(() =>
             {
                 if (IsDisposed) return;
@@ -158,7 +180,7 @@ public partial class HistoryForm : BaseForm
         }
         catch
         {
-            // Keep initial fallback if loading fails
+            // Keep initial fallback if loading fails; leave uncached so Refresh can retry
         }
         finally
         {
@@ -166,21 +188,20 @@ public partial class HistoryForm : BaseForm
         }
     }
 
-    private static string BuildAvatarKey(string? avatarId, string? avatarUrl, string? username)
+    private static string? BuildAvatarKey(string? avatarId, string? avatarUrl)
     {
-        if (!string.IsNullOrWhiteSpace(avatarUrl)) return $"url:{avatarUrl}";
-        if (!string.IsNullOrWhiteSpace(avatarId) && AvatarService.PresetIds.Contains(avatarId))
+        if (!string.IsNullOrWhiteSpace(avatarUrl)) return $"url:{avatarUrl.Trim()}";
+        if (AvatarService.IsPresetId(avatarId))
         {
-            return $"preset:{avatarId}";
+            return $"preset:{avatarId!.Trim().ToLowerInvariant()}";
         }
-        string initial = string.IsNullOrWhiteSpace(username) ? "?" : username.Trim()[..1].ToUpperInvariant();
-        return $"initial:{initial}";
+        return null;
     }
 
-    internal Bitmap? GetCachedAvatar(string? avatarId, string? avatarUrl, string? username)
+    internal Bitmap? GetCachedAvatar(string? avatarId, string? avatarUrl)
     {
-        string key = BuildAvatarKey(avatarId, avatarUrl, username);
-        if (_avatarCache.TryGetValue(key, out var bmp))
+        string? key = BuildAvatarKey(avatarId, avatarUrl);
+        if (!string.IsNullOrEmpty(key) && _avatarCache.TryGetValue(key, out var bmp))
         {
             return bmp;
         }
@@ -827,17 +848,17 @@ public partial class HistoryForm : BaseForm
             DrawMatchInfoCol(g, col1X, cy, _match);
 
             // 2. Current Player (Avatar + Name + Rank)
-            string myName = ResolveMyUsername(_match);
+            var myInfo = ResolveMyAvatarInfo(_match);
             var myRank = RankSystem.Resolve(_match.MyElo, _match.MyEliteRank);
-            var myAvatar = _owner.GetCachedAvatar(_match.MyAvatarId, _match.MyAvatarUrl, myName);
-            DrawPlayerCol(g, col2X, cy, col3CenterX - 68f - col2X, myName, myRank, myAvatar);
+            var myAvatar = _owner.GetCachedAvatar(myInfo.AvatarId, myInfo.AvatarUrl);
+            DrawPlayerCol(g, col2X, cy, col3CenterX - 68f - col2X, myInfo.Username, myRank, myAvatar);
 
             // 3. Outcome (VICTORY / DEFEATED / DRAW)
             DrawOutcomeCol(g, col3CenterX, cy, _match.Result);
 
             // 4. Opponent (Avatar + Name + Rank)
             var oppRank = RankSystem.Resolve(_match.OpponentElo, _match.OpponentEliteRank);
-            var oppAvatar = _owner.GetCachedAvatar(_match.OpponentAvatarId, _match.OpponentAvatarUrl, _match.OpponentName);
+            var oppAvatar = _owner.GetCachedAvatar(_match.OpponentAvatarId, _match.OpponentAvatarUrl);
             DrawPlayerCol(g, col4X, cy, col5X - 10f - col4X, _match.OpponentName, oppRank, oppAvatar);
 
             // 5. ELO & Coin Bet

@@ -26,16 +26,19 @@ public static class AvatarService
     private static readonly ConcurrentDictionary<string, byte[]> RemoteBytesCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, Bitmap> PresetCache = new(StringComparer.OrdinalIgnoreCase);
 
+    public static bool IsPresetId(string? avatarId) =>
+        !string.IsNullOrWhiteSpace(avatarId) && PresetFileMap.ContainsKey(avatarId.Trim());
+
     public static string GetAvatarCacheKey(UserModel? user)
     {
         if (user == null) return "default";
         if (!string.IsNullOrWhiteSpace(user.AvatarUrl))
         {
-            return $"url:{user.AvatarUrl}";
+            return $"url:{user.AvatarUrl.Trim()}";
         }
-        if (!string.IsNullOrWhiteSpace(user.AvatarId) && PresetIds.Contains(user.AvatarId))
+        if (IsPresetId(user.AvatarId))
         {
-            return $"preset:{user.AvatarId}";
+            return $"preset:{user.AvatarId.Trim().ToLowerInvariant()}";
         }
         return "default";
     }
@@ -43,10 +46,11 @@ public static class AvatarService
     public static string? GetPresetFilePath(string presetId)
     {
         if (string.IsNullOrWhiteSpace(presetId)) return null;
+        string normalized = presetId.Trim();
 
-        string fileName = PresetFileMap.TryGetValue(presetId, out var mapped)
+        string fileName = PresetFileMap.TryGetValue(normalized, out var mapped)
             ? mapped
-            : $"{presetId}.png";
+            : $"{normalized}.png";
 
         string baseCandidate = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "res", "img", fileName);
         if (File.Exists(baseCandidate)) return baseCandidate;
@@ -59,14 +63,15 @@ public static class AvatarService
 
     public static Bitmap? LoadPresetBitmap(string presetId)
     {
-        if (!PresetIds.Contains(presetId)) return null;
+        if (!IsPresetId(presetId)) return null;
+        string normalized = presetId.Trim().ToLowerInvariant();
 
-        if (PresetCache.TryGetValue(presetId, out var cached))
+        if (PresetCache.TryGetValue(normalized, out var cached))
         {
             return new Bitmap(cached);
         }
 
-        string? path = GetPresetFilePath(presetId);
+        string? path = GetPresetFilePath(normalized);
         if (string.IsNullOrEmpty(path)) return null;
 
         try
@@ -74,7 +79,7 @@ public static class AvatarService
             using var fs = File.OpenRead(path);
             using var img = Image.FromStream(fs);
             var bmp = new Bitmap(img);
-            PresetCache[presetId] = bmp;
+            PresetCache[normalized] = bmp;
             return new Bitmap(bmp);
         }
         catch
@@ -117,12 +122,31 @@ public static class AvatarService
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(user.AvatarId) && PresetIds.Contains(user.AvatarId))
+        if (IsPresetId(user.AvatarId))
         {
-            return LoadPresetBitmap(user.AvatarId);
+            return LoadPresetBitmap(user.AvatarId.Trim());
         }
 
         return null;
+    }
+
+    public static Bitmap CreateSquareThumbnail(Image source, int size = 128)
+    {
+        int side = Math.Min(source.Width, source.Height);
+        int srcX = Math.Max(0, (source.Width - side) / 2);
+        int srcY = Math.Max(0, (source.Height - side) / 2);
+
+        var thumb = new Bitmap(size, size);
+        using var g = Graphics.FromImage(thumb);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.DrawImage(
+            source,
+            new Rectangle(0, 0, size, size),
+            new Rectangle(srcX, srcY, side, side),
+            GraphicsUnit.Pixel);
+        return thumb;
     }
 
     public static Bitmap CreateDefaultInitialBitmap(string? username, int size = 128)
