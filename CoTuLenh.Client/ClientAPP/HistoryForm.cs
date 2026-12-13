@@ -632,9 +632,39 @@ public partial class HistoryForm : BaseForm
         e.Graphics.DrawLine(pen, 24, 0, pnlFooter.Width - 24, 0);
     }
 
-    internal void ExportMatchReport(MatchModel match)
+    internal static bool IsRecordExpired(MatchModel m) =>
+        m.RecordExpired || (m.RecordExpiresAt.HasValue && DateTime.UtcNow >= m.RecordExpiresAt.Value.ToUniversalTime());
+
+    internal async Task ExportMatchReportAsync(MatchModel match)
     {
+        if (IsRecordExpired(match))
+        {
+            ShowInfo("Biên bản trận đấu này đã hết hạn (quá 14 ngày).", "Biên bản đã hết hạn");
+            return;
+        }
+
         SfxService.PlayClick();
+        ShowLoading(true);
+        var (record, isExpired, error) = await GameApiService.Instance.GetMatchRecordAsync(match.Id);
+        if (!IsDisposed) ShowLoading(false);
+        if (IsDisposed) return;
+
+        if (isExpired)
+        {
+            match.RecordExpired = true;
+            foreach (var card in _cardPool)
+            {
+                if (card.Visible) card.Invalidate();
+            }
+            ShowInfo("Biên bản trận đấu này đã hết hạn (quá 14 ngày).", "Biên bản đã hết hạn");
+            return;
+        }
+
+        if (record == null)
+        {
+            ShowError(error ?? "Không thể tải biên bản trận đấu.");
+            return;
+        }
 
         string safeRoom = string.IsNullOrWhiteSpace(match.RoomCode) ? "CTL" : match.RoomCode;
         DateTime playedLocal = match.PlayedAt == DateTime.MinValue
@@ -661,6 +691,7 @@ public partial class HistoryForm : BaseForm
             "Thua" => "DEFEATED",
             _ => "DRAW"
         };
+        DateTime? expiresLocal = record.RecordExpiresAt?.ToLocalTime();
 
         var sb = new StringBuilder();
         sb.AppendLine("============================================================");
@@ -668,6 +699,10 @@ public partial class HistoryForm : BaseForm
         sb.AppendLine("============================================================");
         sb.AppendLine($"Mã trận      : #{match.RoomCode}");
         sb.AppendLine($"Thời gian    : {playedLocal:dd/MM/yyyy HH:mm:ss}");
+        if (expiresLocal.HasValue)
+        {
+            sb.AppendLine($"Hạn lưu trữ  : {expiresLocal.Value:dd/MM/yyyy HH:mm:ss}");
+        }
         sb.AppendLine($"Kỳ thủ       : {myName} ({myRank.DisplayName} - {match.MyElo} ELO)");
         sb.AppendLine($"Phe          : {(match.Side == "red" ? "Đỏ" : "Xanh")}");
         sb.AppendLine($"Đối thủ      : {match.OpponentName} ({oppRankText})");
@@ -675,18 +710,29 @@ public partial class HistoryForm : BaseForm
         sb.AppendLine($"Biến động ELO: {(match.EloChange >= 0 ? "+" : "")}{match.EloChange}");
         sb.AppendLine($"Tiền cược    : {(match.CoinChange > 0 ? "+" : "")}{match.CoinChange:N0} Xu");
         sb.AppendLine("------------------------------------------------------------");
-        if (match.Moves != null && match.Moves.Count > 0)
+        if (record.Moves.Count > 0)
         {
-            sb.AppendLine("Diễn biến nước đi:");
-            foreach (var mv in match.Moves)
+            sb.AppendLine($"Diễn biến nước đi ({record.Moves.Count} nước):");
+            foreach (var mv in record.Moves)
             {
-                string sideLabel = mv.Side == "red" ? "Đỏ" : "Xanh";
-                sb.AppendLine($"  {mv.MoveNumber}. {sideLabel}: {mv.PieceName} ({mv.FromX},{mv.FromY}) -> ({mv.ToX},{mv.ToY}) {mv.Notation}".TrimEnd());
+                string sideLabel = string.Equals(mv.By, "red", StringComparison.OrdinalIgnoreCase) ? "Đỏ" : "Xanh";
+                string pieceLabel = !string.IsNullOrWhiteSpace(mv.PieceName)
+                    ? mv.PieceName
+                    : (!string.IsNullOrWhiteSpace(mv.PieceKind) ? mv.PieceKind : mv.PieceId);
+                string fromCoord = mv.From.Count >= 2 ? $"({mv.From[0]},{mv.From[1]})" : "(?,?)";
+                string toCoord = mv.To.Count >= 2 ? $"({mv.To[0]},{mv.To[1]})" : "(?,?)";
+                string action = mv.StandShoot ? "Bắn tại chỗ" : "->";
+                var tags = new List<string>();
+                if (mv.Captured.Count > 0) tags.Add($"Ăn: {string.Join(", ", mv.Captured)}");
+                if (mv.FreeAction) tags.Add("Không tốn lượt");
+                if (mv.Promoted.Count > 0) tags.Add($"Phong cấp: {string.Join(", ", mv.Promoted)}");
+                string tagText = tags.Count > 0 ? $" [{string.Join(" | ", tags)}]" : "";
+                sb.AppendLine($"  {mv.No}. {sideLabel}: {pieceLabel} {fromCoord} {action} {toCoord}{tagText}");
             }
         }
         else
         {
-            sb.AppendLine("Diễn biến nước đi: Nhật ký nước đi chi tiết chưa được lưu trên máy chủ.");
+            sb.AppendLine("Diễn biến nước đi: Trận đấu kết thúc trước khi có nước đi nào được thực hiện.");
         }
         sb.AppendLine("============================================================");
 
@@ -763,7 +809,8 @@ public partial class HistoryForm : BaseForm
             base.OnMouseMove(e);
             bool hoverChanged = !_isHovered;
             _isHovered = true;
-            bool btnHover = _exportBtnRect.Contains(e.Location);
+            bool expired = _match != null && IsRecordExpired(_match);
+            bool btnHover = !expired && _exportBtnRect.Contains(e.Location);
             if (btnHover != _isBtnHovered)
             {
                 _isBtnHovered = btnHover;
@@ -782,12 +829,12 @@ public partial class HistoryForm : BaseForm
             Invalidate();
         }
 
-        protected override void OnMouseClick(MouseEventArgs e)
+        protected override async void OnMouseClick(MouseEventArgs e)
         {
             base.OnMouseClick(e);
-            if (_match != null && e.Button == MouseButtons.Left && _exportBtnRect.Contains(e.Location))
+            if (_match != null && !IsRecordExpired(_match) && e.Button == MouseButtons.Left && _exportBtnRect.Contains(e.Location))
             {
-                _owner.ExportMatchReport(_match);
+                await _owner.ExportMatchReportAsync(_match);
             }
         }
 
@@ -867,7 +914,7 @@ public partial class HistoryForm : BaseForm
             DrawStatsCol(g, col5X, cy, _match);
 
             // 6. Export Match Report Button
-            DrawExportButton(g, _exportBtnRect, _isBtnHovered);
+            DrawExportButton(g, _exportBtnRect, _isBtnHovered, IsRecordExpired(_match));
         }
 
         private static void DrawMatchInfoCol(Graphics g, float x, float cy, MatchModel m)
@@ -1035,9 +1082,26 @@ public partial class HistoryForm : BaseForm
             g.DrawImage(TacticalIcons.Coin, x + prefixW + valW, lineY + 1f, 14f, 14f);
         }
 
-        private static void DrawExportButton(Graphics g, RectangleF rect, bool hovered)
+        private static void DrawExportButton(Graphics g, RectangleF rect, bool hovered, bool expired)
         {
             using var path = CreateRoundedRectPath(rect, 6f);
+            if (expired)
+            {
+                using (var bgBrush = new SolidBrush(Color.FromArgb(26, 30, 34)))
+                {
+                    g.FillPath(bgBrush, path);
+                }
+                using (var borderPen = new Pen(Color.FromArgb(58, 64, 72), 1f))
+                {
+                    g.DrawPath(borderPen, path);
+                }
+                using var expiredFont = new Font("Segoe UI", 8.6F, FontStyle.Italic);
+                using var expiredBrush = new SolidBrush(Color.FromArgb(128, 136, 145));
+                using var sfCenter = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                g.DrawString("Biên bản đã hết hạn", expiredFont, expiredBrush, rect, sfCenter);
+                return;
+            }
+
             Color bg = hovered ? Color.FromArgb(54, 60, 68) : Color.FromArgb(38, 43, 48);
             Color border = hovered ? BattlefieldTheme.AccentBrass : BattlefieldTheme.BorderSteel;
 

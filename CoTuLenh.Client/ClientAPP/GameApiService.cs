@@ -283,6 +283,34 @@ public class GameApiService
         return new List<MatchModel>();
     }
 
+    public async Task<(MatchRecordResponse? Record, bool IsExpired, string? Error)> GetMatchRecordAsync(int matchId)
+    {
+        try
+        {
+            using var req = CreateRequest(HttpMethod.Get, $"matches/{matchId}/record");
+            using var res = await _client.SendAsync(req);
+            var body = await res.Content.ReadAsStringAsync();
+
+            if (res.StatusCode == System.Net.HttpStatusCode.Gone)
+            {
+                return (null, true, ExtractApiError(body, "Biên bản đã hết hạn"));
+            }
+
+            if (res.IsSuccessStatusCode)
+            {
+                var record = JsonSerializer.Deserialize<MatchRecordResponse>(body, jsonOptions);
+                if (record != null) return (record, false, null);
+                return (null, false, "Dữ liệu biên bản không hợp lệ.");
+            }
+
+            return (null, false, ExtractApiError(body, $"Không thể tải biên bản (HTTP {(int)res.StatusCode})."));
+        }
+        catch (Exception ex)
+        {
+            return (null, false, $"Không kết nối được máy chủ: {ex.Message}");
+        }
+    }
+
     public async Task<bool> DepositCoinsAsync(int amount, string method)
     {
         LastError = null;

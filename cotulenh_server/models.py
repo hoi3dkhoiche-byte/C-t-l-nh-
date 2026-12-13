@@ -86,6 +86,8 @@ class Match(db.Model):
     red_elo_change = db.Column(db.Integer, nullable=False, default=0)
     blue_elo_change = db.Column(db.Integer, nullable=False, default=0)
     coin_bet = db.Column(db.Integer, nullable=False, default=0)
+    moves_json = db.Column(db.Text, nullable=True)
+    record_expires_at = db.Column(db.DateTime, nullable=True, index=True)
     created_at = db.Column(
         db.DateTime,
         nullable=False,

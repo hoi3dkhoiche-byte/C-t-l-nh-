@@ -344,6 +344,56 @@ def ensure_user_inventory_columns():
 
 
 ensure_user_inventory_columns()
+
+
+def ensure_match_record_columns():
+    """Đảm bảo bảng matches có đủ các cột moves_json và record_expires_at."""
+    try:
+        with app.app_context():
+            inspector = inspect(db.engine)
+            if "matches" not in inspector.get_table_names():
+                return
+            existing = {col["name"] for col in inspector.get_columns("matches")}
+            stmts = []
+            if "moves_json" not in existing:
+                stmts.append("ALTER TABLE matches ADD COLUMN moves_json TEXT NULL")
+            if "record_expires_at" not in existing:
+                stmts.append("ALTER TABLE matches ADD COLUMN record_expires_at DATETIME NULL")
+            for sql in stmts:
+                db.session.execute(text(sql))
+            if stmts:
+                db.session.commit()
+    except SQLAlchemyError as exc:
+        db.session.rollback()
+        app.logger.warning("Không thể tự động bổ sung cột biên bản cho matches: %s", exc)
+
+
+ensure_match_record_columns()
+
+
+def ensure_match_record_columns():
+    """Đảm bảo bảng matches có đủ các cột moves_json và record_expires_at."""
+    try:
+        with app.app_context():
+            inspector = inspect(db.engine)
+            if "matches" not in inspector.get_table_names():
+                return
+            existing = {col["name"] for col in inspector.get_columns("matches")}
+            stmts = []
+            if "moves_json" not in existing:
+                stmts.append("ALTER TABLE matches ADD COLUMN moves_json TEXT NULL")
+            if "record_expires_at" not in existing:
+                stmts.append("ALTER TABLE matches ADD COLUMN record_expires_at DATETIME NULL")
+            for sql in stmts:
+                db.session.execute(text(sql))
+            if stmts:
+                db.session.commit()
+    except SQLAlchemyError as exc:
+        db.session.rollback()
+        app.logger.warning("Không thể tự động bổ sung cột biên bản cho matches: %s", exc)
+
+
+ensure_match_record_columns()
 # Giữ đúng thứ tự xử lý các sự kiện join_room / player_ready / leave_room của từng client
 socketio = SocketIO(app, async_mode="threading", async_handlers=False)
 
@@ -970,6 +1020,10 @@ def finish_match():
         opponent.draws = (opponent.draws or 0) + 1
         winner_id = None
 
+    moves_payload = data.get("moves")
+    moves_json_str = json.dumps(moves_payload, ensure_ascii=False) if isinstance(moves_payload, list) else json.dumps([])
+    expires_at = utc_now() + timedelta(days=MATCH_RECORD_RETENTION_DAYS)
+
     match = Match(
         room_code=room_code,
         red_player_id=user.id,
@@ -979,6 +1033,8 @@ def finish_match():
         red_elo_change=delta_red,
         blue_elo_change=delta_blue,
         coin_bet=bet_amount,
+        moves_json=moves_json_str,
+        record_expires_at=expires_at,
     )
     db.session.add(match)
     db.session.commit()
@@ -1041,6 +1097,8 @@ def get_match_history():
     my_avatar_url = avatar_url(me)
     my_elite_rank = elite_rank_map.get(me.id)
 
+    now_utc = datetime.now(timezone.utc)
+    purged_any = False
     history = []
     for m in matches:
         is_red = (m.red_player_id == user_id)
@@ -1048,6 +1106,12 @@ def get_match_history():
         opponent = db.session.get(User, opponent_id)
         if opponent is None:
             continue
+
+        expires_utc = compute_match_record_expiry(m.created_at, m.record_expires_at)
+        expired = now_utc >= expires_utc
+        if expired and m.moves_json is not None:
+            m.moves_json = None
+            purged_any = True
 
         if m.result == "draw":
             outcome = "Hòa"
@@ -1071,6 +1135,8 @@ def get_match_history():
             "elo_change": elo_delta,
             "coin_change": coin_delta,
             "played_at": played_at_dt.isoformat(),
+            "record_expired": expired,
+            "record_expires_at": expires_utc.isoformat(),
             "opponent_id": opponent.id,
             "opponent_elo": opponent.elo_rating or 1200,
             "opponent_avatar_id": opponent.avatar_id or "default",
@@ -1083,7 +1149,69 @@ def get_match_history():
             "my_elite_rank": my_elite_rank,
         })
 
+    if purged_any:
+        db.session.commit()
+
     return jsonify(history), 200
+
+
+@app.get("/api/matches/<int:match_id>/record")
+@jwt_required()
+def get_match_record(match_id: int):
+    """Tải biên bản nước đi chi tiết của một trận đấu (tự hết hạn sau 14 ngày)."""
+    user_id = int(get_jwt_identity())
+    match = db.session.get(Match, match_id)
+    if not match or match.red_player_id == match.blue_player_id:
+        return jsonify({"error": "Không tìm thấy trận đấu"}), 404
+
+    if user_id not in (match.red_player_id, match.blue_player_id):
+        return jsonify({"error": "Bạn không có quyền xem biên bản trận đấu này"}), 403
+
+    if is_match_record_expired(match):
+        if match.moves_json is not None:
+            match.moves_json = None
+            db.session.commit()
+        return jsonify({"error": "Biên bản đã hết hạn", "expired": True}), 410
+
+    is_red = (match.red_player_id == user_id)
+    me = db.session.get(User, user_id)
+    opponent_id = match.blue_player_id if is_red else match.red_player_id
+    opponent = db.session.get(User, opponent_id)
+
+    if match.result == "draw":
+        outcome = "Hòa"
+    elif (match.result == "red_win" and is_red) or (match.result == "blue_win" and not is_red):
+        outcome = "Thắng"
+    else:
+        outcome = "Thua"
+
+    elo_delta = match.red_elo_change if is_red else match.blue_elo_change
+    coin_delta = match.coin_bet if outcome == "Thắng" else (-match.coin_bet if outcome == "Thua" else 0)
+    played_at_dt = match.created_at
+    if played_at_dt.tzinfo is None:
+        played_at_dt = played_at_dt.replace(tzinfo=timezone.utc)
+    expires_utc = compute_match_record_expiry(match.created_at, match.record_expires_at)
+
+    try:
+        moves = json.loads(match.moves_json) if match.moves_json else []
+        if not isinstance(moves, list):
+            moves = []
+    except (TypeError, ValueError):
+        moves = []
+
+    return jsonify({
+        "id": match.id,
+        "room_code": match.room_code or "",
+        "played_at": played_at_dt.isoformat(),
+        "record_expires_at": expires_utc.isoformat(),
+        "result": outcome,
+        "side": "red" if is_red else "blue",
+        "my_username": me.username if me else "",
+        "opponent_name": opponent.username if opponent else "",
+        "elo_change": elo_delta,
+        "coin_change": coin_delta,
+        "moves": moves,
+    }), 200
 
 
 # =============================================================================
@@ -1127,6 +1255,73 @@ MAX_REPUTATION = 10
 ABANDON_PENALTIES = (2, 3, 4)
 BAN_DAYS = 7
 REPUTATION_AFTER_BAN = 6
+MATCH_RECORD_RETENTION_DAYS = int(os.getenv("MATCH_RECORD_RETENTION_DAYS", "14"))
+MATCH_RECORD_PURGE_INTERVAL_SECONDS = int(os.getenv("MATCH_RECORD_PURGE_INTERVAL_SECONDS", "3600"))
+
+PIECE_DISPLAY_NAMES = {
+    game_engine.COMMANDER: "Tư Lệnh",
+    game_engine.INFANTRY: "Bộ Binh",
+    game_engine.TANK: "Xe Tăng",
+    game_engine.MILITIA: "Dân Quân",
+    game_engine.ENGINEER: "Công Binh",
+    game_engine.ARTILLERY: "Pháo Binh",
+    game_engine.ANTI_AIR: "Phòng Không",
+    game_engine.ROCKET: "Tên Lửa",
+    game_engine.AIR_FORCE: "Không Quân",
+    game_engine.WARSHIP: "Hải Quân",
+    game_engine.HEADQUARTER: "Sở Chỉ Huy",
+}
+
+
+def compute_match_record_expiry(created_at, record_expires_at=None):
+    if record_expires_at is not None:
+        dt = record_expires_at
+    else:
+        dt = created_at + timedelta(days=MATCH_RECORD_RETENTION_DAYS)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def is_match_record_expired(match, now_utc=None) -> bool:
+    if now_utc is None:
+        now_utc = datetime.now(timezone.utc)
+    return now_utc >= compute_match_record_expiry(match.created_at, match.record_expires_at)
+
+
+def purge_expired_match_records(now_utc=None) -> int:
+    """Xóa dữ liệu biên bản (moves_json) của các trận đã quá hạn 14 ngày."""
+    if now_utc is None:
+        now_utc = datetime.now(timezone.utc)
+    now_naive = now_utc.replace(tzinfo=None) if now_utc.tzinfo else now_utc
+    cutoff_naive = now_naive - timedelta(days=MATCH_RECORD_RETENTION_DAYS)
+    try:
+        expired_matches = Match.query.filter(
+            Match.moves_json.isnot(None),
+            (
+                (Match.record_expires_at.isnot(None) & (Match.record_expires_at <= now_naive))
+                | (Match.record_expires_at.is_(None) & (Match.created_at <= cutoff_naive))
+            ),
+        ).all()
+        if not expired_matches:
+            return 0
+        for m in expired_matches:
+            m.moves_json = None
+        db.session.commit()
+        return len(expired_matches)
+    except SQLAlchemyError as exc:
+        db.session.rollback()
+        app.logger.warning("Không thể dọn biên bản hết hạn: %s", exc)
+        return 0
+
+
+def match_record_cleanup_loop():
+    while True:
+        socketio.sleep(max(60, MATCH_RECORD_PURGE_INTERVAL_SECONDS))
+        with app.app_context():
+            purged = purge_expired_match_records()
+            if purged > 0:
+                app.logger.info("Đã tự động xóa %d biên bản trận đấu hết hạn.", purged)
 
 
 def utc_now():
@@ -1153,7 +1348,7 @@ def update_reputation(winner, loser, abandoned):
         loser.reputation = REPUTATION_AFTER_BAN
         loser.abandon_streak = 0
 
-def record_match(room_code, red_id, blue_id, result, bet=0, abandoned=False):
+def record_match(room_code, red_id, blue_id, result, bet=0, abandoned=False, moves=None):
     red = db.session.get(User, red_id)
     blue = db.session.get(User, blue_id)
     red_elo = red.elo_rating or 1200
@@ -1199,6 +1394,8 @@ def record_match(room_code, red_id, blue_id, result, bet=0, abandoned=False):
         red_elo_change=delta_red,
         blue_elo_change=delta_blue,
         coin_bet=bet,
+        moves_json=json.dumps(moves if moves is not None else [], ensure_ascii=False),
+        record_expires_at=utc_now() + timedelta(days=MATCH_RECORD_RETENTION_DAYS),
     ))
     db.session.commit()
     socketio.emit("leaderboard_updated", {"leaderboard": get_top_leaderboard(50)})
@@ -1569,7 +1766,12 @@ def remove_from_room(sid, user_id, forfeit=False, room_code=None, reason="oppone
             room.status = "closed" if closed else "waiting"
         result = "blue_win" if user_id == snapshot["red"] else "red_win"
         delta_red, delta_blue = record_match(
-            room_code, snapshot["red"], snapshot["blue"], result, abandoned=True
+            room_code,
+            snapshot["red"],
+            snapshot["blue"],
+            result,
+            abandoned=True,
+            moves=list(state.get("moves", [])) if state is not None else [],
         )
         socketio.emit(
             "game_over",
@@ -1727,10 +1929,11 @@ def player_timeout(room_code, token, wait_seconds):
             return
         winner = game_engine.other_side(state["turn"])
         snapshot = dict(players)
+        moves_snapshot = list(state.get("moves", []))
         room_states.pop(room_code, None)
 
     with app.app_context():
-        finish_game(room_code, snapshot, winner, "player_timeout")
+        finish_game(room_code, snapshot, winner, "player_timeout", moves=moves_snapshot)
 
 
 def match_timeout(room_code, token, wait_seconds):
@@ -1747,6 +1950,7 @@ def match_timeout(room_code, token, wait_seconds):
             return
         winner, red_score, blue_score = game_engine.score_winner(state["pieces"])
         snapshot = dict(players)
+        moves_snapshot = list(state.get("moves", []))
         room_states.pop(room_code, None)
 
     with app.app_context():
@@ -1756,18 +1960,22 @@ def match_timeout(room_code, token, wait_seconds):
             winner,
             "match_timeout",
             scores={"red": red_score, "blue": blue_score},
+            moves=moves_snapshot,
         )
 
 
-def finish_game(room_code, players, winner, reason, scores=None):
+def finish_game(room_code, players, winner, reason, scores=None, moves=None):
     with rooms_lock:
         active_rooms.pop(room_code, None)
         room_skins.pop(room_code, None)
-        room_states.pop(room_code, None)
+        popped_state = room_states.pop(room_code, None)
         pending_joins.pop(room_code, None)
         sids = [s for s, rc in user_rooms.items() if rc == room_code]
         for s in sids:
             user_rooms.pop(s, None)
+
+    if moves is None and popped_state is not None:
+        moves = list(popped_state.get("moves", []))
 
     if winner == "red":
         result = "red_win"
@@ -1780,7 +1988,7 @@ def finish_game(room_code, players, winner, reason, scores=None):
     room = Room.query.filter_by(room_code=room_code).first()
     if room is not None:
         room.status = "closed"
-    delta_red, delta_blue = record_match(room_code, players["red"], players["blue"], result)
+    delta_red, delta_blue = record_match(room_code, players["red"], players["blue"], result, moves=moves)
     payload = {
         "result": result,
         "winner_id": winner_id,
@@ -1845,6 +2053,7 @@ def handle_make_move(data=None):
                     "pieces": [asdict(p) for p in state["pieces"]],
                     "pending": list(state.get("deployment_pending", [])),
                     "origin": state.get("deployment_origin"),
+                    "moves_len": len(state["moves"]),
                 }
                 error, move = game_engine.apply_move(
                     state["pieces"], color, piece_id, to_x, to_y, capture_mode, move_stack, carried_ids=carried_ids
@@ -1886,11 +2095,16 @@ def handle_make_move(data=None):
             state["revision"] += 1
             move["no"] = len(state["moves"]) + 1
             move["by"] = color
+            if piece is not None:
+                move["piece_kind"] = piece.kind
+                move["piece_name"] = PIECE_DISPLAY_NAMES.get(piece.kind, piece.kind)
             state["moves"].append(move)
             winner, reason = game_engine.check_winner(
                 state["pieces"], state["turn"], deployment_active=state.get("deployment_active", False)
             )
+            moves_snapshot = None
             if winner:
+                moves_snapshot = list(state["moves"])
                 room_states.pop(room_code, None)
             elif turn_changed:
                 turn_token = state["turn_token"] = object()
@@ -1907,7 +2121,7 @@ def handle_make_move(data=None):
     if auto_declined_draw and not winner:
         emit("draw_declined", {"by": color, "offered_by": game_engine.other_side(color)}, to=room_code)
     if winner:
-        finish_game(room_code, snapshot, winner, reason)
+        finish_game(room_code, snapshot, winner, reason, moves=moves_snapshot)
     elif turn_changed and turn_token is not None:
         socketio.start_background_task(player_timeout, room_code, turn_token, next_wait)
 
@@ -1945,7 +2159,9 @@ def handle_end_deployment(data=None):
             state["turn"] = game_engine.other_side(color)
             state["revision"] += 1
             winner, reason = game_engine.check_winner(state["pieces"], state["turn"], deployment_active=False)
+            moves_snapshot = None
             if winner:
+                moves_snapshot = list(state.get("moves", []))
                 room_states.pop(room_code, None)
             else:
                 turn_token = state["turn_token"] = object()
@@ -1960,7 +2176,7 @@ def handle_end_deployment(data=None):
 
     emit("deployment_updated", {"action": "end", "by": color, "next_turn": next_turn, "game": game}, to=room_code)
     if winner:
-        finish_game(room_code, snapshot, winner, reason)
+        finish_game(room_code, snapshot, winner, reason, moves=moves_snapshot)
     elif turn_token is not None:
         socketio.start_background_task(player_timeout, room_code, turn_token, next_wait)
 
@@ -1991,6 +2207,8 @@ def handle_undo_deployment(data=None):
             state["pieces"] = [game_engine.Piece(**d) for d in snap["pieces"]]
             state["deployment_pending"] = list(snap["pending"])
             state["deployment_origin"] = snap.get("origin")
+            if "moves_len" in snap:
+                state["moves"] = state["moves"][:snap["moves_len"]]
             if not state["deployment_history"]:
                 state["deployment_active"] = False
                 state["deployment_pending"] = []
@@ -2031,6 +2249,7 @@ def handle_offer_draw(data=None):
                 error = ("DRAW_ALREADY_OFFERED", "Bạn đã gửi lời xin hòa, đang chờ đối thủ phản hồi")
             elif pending_by == game_engine.other_side(color):
                 snapshot = dict(players)
+                moves_snapshot = list(state.get("moves", []))
                 room_states.pop(room_code, None)
                 agreed = True
             else:
@@ -2041,7 +2260,7 @@ def handle_offer_draw(data=None):
         emit("error", {"code": error[0], "message": error[1]})
         return
     if agreed:
-        finish_game(room_code, snapshot, None, "draw_agreement")
+        finish_game(room_code, snapshot, None, "draw_agreement", moves=moves_snapshot)
         return
     if offered:
         user = db.session.get(User, user_id)
@@ -2077,6 +2296,7 @@ def handle_respond_draw(data=None):
                 error = ("NO_DRAW_OFFER", "Không có lời xin hòa nào từ đối thủ")
             elif accept:
                 snapshot = dict(players)
+                moves_snapshot = list(state.get("moves", []))
                 room_states.pop(room_code, None)
             else:
                 state["draw_offer_by"] = None
@@ -2085,7 +2305,7 @@ def handle_respond_draw(data=None):
         emit("error", {"code": error[0], "message": error[1]})
         return
     if accept:
-        finish_game(room_code, snapshot, None, "draw_agreement")
+        finish_game(room_code, snapshot, None, "draw_agreement", moves=moves_snapshot)
     else:
         emit("draw_declined", {"by": color, "offered_by": offered_by}, to=room_code)
 
@@ -2166,8 +2386,18 @@ def close_orphaned_rooms_command():
     """Chạy 1 lần lúc container khởi động, trước Gunicorn."""
     print(f"Da dong {close_orphaned_rooms()} phong treo tu lan chay truoc")
 
+
+@app.cli.command("purge-expired-records")
+def purge_expired_records_command():
+    """Xóa các biên bản trận đấu đã hết hạn (mặc định 14 ngày)."""
+    print(f"Da xoa {purge_expired_match_records()} bien ban het han")
+
+
 if __name__ == "__main__":
     close_orphaned_rooms()
+    with app.app_context():
+        purge_expired_match_records()
+    socketio.start_background_task(match_record_cleanup_loop)
     host = os.getenv("HOST", "0.0.0.0")
     port = int(os.getenv("PORT", "5000"))
     debug = os.getenv("FLASK_DEBUG") == "1" and not IS_PRODUCTION
