@@ -30,6 +30,7 @@ partial class ProfileForm
     private Label lblTotalMatches = null!;
     private Label lblWins = null!;
     private Label lblLosses = null!;
+    private Label lblDraws = null!;
     private Label lblWinRate = null!;
 
     private GroupBox grpChangePassword = null!;
@@ -58,6 +59,7 @@ partial class ProfileForm
         lblTotalMatches = new Label();
         lblWins = new Label();
         lblLosses = new Label();
+        lblDraws = new Label();
         lblWinRate = new Label();
 
         grpChangePassword = new GroupBox();
@@ -137,29 +139,36 @@ partial class ProfileForm
         grpStats.Controls.Add(lblTotalMatches);
         grpStats.Controls.Add(lblWins);
         grpStats.Controls.Add(lblLosses);
+        grpStats.Controls.Add(lblDraws);
         grpStats.Controls.Add(lblWinRate);
 
         lblTotalMatches.Text = "Tổng trận: 0";
         lblTotalMatches.Font = new Font("Segoe UI", 10F);
-        lblTotalMatches.Location = new Point(20, 36);
+        lblTotalMatches.Location = new Point(16, 36);
         lblTotalMatches.AutoSize = true;
 
         lblWins.Text = "Thắng: 0";
         lblWins.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
         lblWins.ForeColor = Color.FromArgb(39, 174, 96);
-        lblWins.Location = new Point(162, 36);
+        lblWins.Location = new Point(132, 36);
         lblWins.AutoSize = true;
 
         lblLosses.Text = "Thua: 0";
         lblLosses.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
         lblLosses.ForeColor = Color.FromArgb(192, 57, 43);
-        lblLosses.Location = new Point(282, 36);
+        lblLosses.Location = new Point(236, 36);
         lblLosses.AutoSize = true;
+
+        lblDraws.Text = "Hòa: 0";
+        lblDraws.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
+        lblDraws.ForeColor = Color.FromArgb(52, 152, 219);
+        lblDraws.Location = new Point(332, 36);
+        lblDraws.AutoSize = true;
 
         lblWinRate.Text = "Tỉ lệ thắng: 0%";
         lblWinRate.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
         lblWinRate.ForeColor = Color.FromArgb(234, 194, 88);
-        lblWinRate.Location = new Point(404, 36);
+        lblWinRate.Location = new Point(428, 36);
         lblWinRate.AutoSize = true;
 
         // grpChangePassword

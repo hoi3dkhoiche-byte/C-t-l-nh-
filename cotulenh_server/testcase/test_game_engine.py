@@ -239,6 +239,33 @@ class GameEngineRulesTest(unittest.TestCase):
         self.assertIn("r_hq1", res["promoted"])
         self.assertTrue(len(ge.valid_moves(pieces, r_hq)) > 0)
 
+    def test_calculate_scores_and_score_winner(self):
+        pieces = ge.initial_pieces()
+        winner, red_score, blue_score = ge.score_winner(pieces)
+        self.assertIsNone(winner)
+        self.assertEqual(red_score, blue_score)
+
+        # Red loses an infantry (10đ) -> Blue leads
+        r_inf = ge.find_piece(pieces, "r_inf1")
+        r_inf.alive = False
+        winner, red_score, blue_score = ge.score_winner(pieces)
+        self.assertEqual(winner, "blue")
+        self.assertEqual(blue_score - red_score, 10)
+
+        # Red promotes a piece to hero (+10đ) -> ties again, then Blue loses tank -> Red wins
+        r_tank = ge.find_piece(pieces, "r_tank1")
+        r_tank.hero = True
+        r_tank.score += 10
+        winner, red_score, blue_score = ge.score_winner(pieces)
+        self.assertIsNone(winner)
+        self.assertEqual(red_score, blue_score)
+
+        b_tank = ge.find_piece(pieces, "b_tank1")
+        b_tank.alive = False
+        winner, red_score, blue_score = ge.score_winner(pieces)
+        self.assertEqual(winner, "red")
+        self.assertEqual(red_score - blue_score, 20)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

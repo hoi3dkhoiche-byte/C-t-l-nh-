@@ -154,6 +154,40 @@ class MatchHistoryEndpointTests(unittest.TestCase):
         )
         self.assertEqual(res_self.status_code, 400)
 
+    def test_pvp_draw_in_history_and_win_rate_excludes_draws(self):
+        with self.app.app_context():
+            m_draw = Match(
+                room_code="8499999",
+                red_player_id=self.me_id,
+                blue_player_id=self.opp_id,
+                winner_id=None,
+                result="draw",
+                red_elo_change=0,
+                blue_elo_change=0,
+                coin_bet=20000,
+                created_at=datetime(2026, 12, 12, 15, 0, 0),
+            )
+            db.session.add(m_draw)
+            me = db.session.get(User, self.me_id)
+            opp = db.session.get(User, self.opp_id)
+            me.wins, me.losses, me.draws = 1, 1, 5
+            opp.wins, opp.losses, opp.draws = 0, 0, 3
+            db.session.commit()
+
+        history = self.client.get("/api/matches/history", headers=self.headers).get_json()
+        self.assertEqual(len(history), 3)
+        self.assertEqual(history[0]["room_code"], "8499999")
+        self.assertEqual(history[0]["result"], "Hòa")
+        self.assertEqual(history[0]["elo_change"], 0)
+        self.assertEqual(history[0]["coin_change"], 0)
+
+        leaderboard = self.client.get("/api/leaderboard").get_json()
+        by_name = {entry["username"]: entry for entry in leaderboard}
+        self.assertEqual(by_name["commander_me"]["draws"], 5)
+        self.assertEqual(by_name["commander_me"]["win_rate"], 50.0)
+        self.assertEqual(by_name["rival_blue"]["draws"], 3)
+        self.assertEqual(by_name["rival_blue"]["win_rate"], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

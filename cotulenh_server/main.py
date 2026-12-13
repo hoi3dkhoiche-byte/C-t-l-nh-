@@ -892,8 +892,8 @@ def get_top_leaderboard(limit=50):
     users = User.query.order_by(User.elo_rating.desc(), User.wins.desc()).limit(limit).all()
     result = []
     for rank, u in enumerate(users, start=1):
-        total = (u.wins or 0) + (u.losses or 0) + (u.draws or 0)
-        win_rate = round((u.wins / total * 100), 1) if total > 0 else 0.0
+        decided = (u.wins or 0) + (u.losses or 0)
+        win_rate = round((u.wins / decided * 100), 1) if decided > 0 else 0.0
         result.append({
             "rank": rank,
             "id": u.id,
@@ -1185,6 +1185,10 @@ def record_match(room_code, red_id, blue_id, result, bet=0, abandoned=False):
     else:
         red.draws = (red.draws or 0) + 1
         blue.draws = (blue.draws or 0) + 1
+        red.reputation = min(MAX_REPUTATION, (red.reputation or 0) + 1)
+        red.abandon_streak = 0
+        blue.reputation = min(MAX_REPUTATION, (blue.reputation or 0) + 1)
+        blue.abandon_streak = 0
 
     db.session.add(Match(
         room_code=room_code,
@@ -1206,7 +1210,8 @@ user_rooms = {}
 
 room_states = {}  # mã (trạng thái: waiting, ready, playing và danh sách người chơi đã sẵn sàng)
 
-TURN_SECONDS = int(os.getenv("TURN_SECONDS", "45"))
+PLAYER_TIME_SECONDS = int(os.getenv("PLAYER_TIME_SECONDS", str(18 * 60)))
+MATCH_SECONDS = int(os.getenv("MATCH_SECONDS", str(30 * 60)))
 RECONNECT_TIMEOUT = int(os.getenv("RECONNECT_TIMEOUT", "50"))
 LOW_REPUTATION = 6
 JOIN_REQUEST_TIMEOUT = int(os.getenv("JOIN_REQUEST_TIMEOUT", "20"))
@@ -1217,17 +1222,50 @@ quick_match_queue = []  # [{"sid": ..., "user_id": ..., "username": ...}]
 room_skins = {}  # room_code -> {"red": skin_id, "blue": skin_id}
 
 
+def compute_clock_remaining(state, now=None):
+    now = time.monotonic() if now is None else now
+    player_remaining = state.get("player_remaining") or {}
+    red_rem = float(player_remaining.get("red", PLAYER_TIME_SECONDS))
+    blue_rem = float(player_remaining.get("blue", PLAYER_TIME_SECONDS))
+    elapsed = max(0.0, now - state.get("turn_started_at", now))
+    if state.get("turn") == "red":
+        red_rem = max(0.0, red_rem - elapsed)
+    else:
+        blue_rem = max(0.0, blue_rem - elapsed)
+    match_rem = max(0.0, state.get("match_deadline", now + MATCH_SECONDS) - now)
+    return red_rem, blue_rem, match_rem
+
+
+def bank_active_player_time(state, now=None):
+    now = time.monotonic() if now is None else now
+    player_remaining = state.setdefault(
+        "player_remaining",
+        {"red": float(PLAYER_TIME_SECONDS), "blue": float(PLAYER_TIME_SECONDS)},
+    )
+    active_side = state["turn"]
+    elapsed = max(0.0, now - state.get("turn_started_at", now))
+    player_remaining[active_side] = max(0.0, float(player_remaining.get(active_side, PLAYER_TIME_SECONDS)) - elapsed)
+    state["turn_started_at"] = now
+
+
+def _ceil_clamped_seconds(remaining, cap):
+    return min(cap, int(remaining + 0.999)) if remaining > 0 else 0
+
+
 def game_snapshot(state):
     if not state or state.get("status") != "playing":
         return None
-    remaining = max(0, state.get("turn_deadline", time.monotonic() + TURN_SECONDS) - time.monotonic())
+    red_rem, blue_rem, match_rem = compute_clock_remaining(state)
     return {
         "turn": state["turn"],
         "move_count": len(state["moves"]),
         "revision": state.get("revision", 0),
         "board": [asdict(p) for p in state["pieces"]],
-        "turn_seconds": TURN_SECONDS,
-        "turn_remaining_seconds": min(TURN_SECONDS, int(remaining + 0.999)),
+        "player_time_seconds": PLAYER_TIME_SECONDS,
+        "red_remaining_seconds": _ceil_clamped_seconds(red_rem, PLAYER_TIME_SECONDS),
+        "blue_remaining_seconds": _ceil_clamped_seconds(blue_rem, PLAYER_TIME_SECONDS),
+        "match_seconds": MATCH_SECONDS,
+        "match_remaining_seconds": _ceil_clamped_seconds(match_rem, MATCH_SECONDS),
         "deployment_pending": list(state.get("deployment_pending", [])),
         "can_undo_deployment": bool(state.get("deployment_history")),
     }
@@ -1634,9 +1672,17 @@ def handle_player_ready(data=None):
             state["deployment_pending"] = []
             state["deployment_history"] = []
             state["deployment_origin"] = None
+            state["draw_offer_by"] = None
             board = [asdict(p) for p in state["pieces"]]
+            now = time.monotonic()
+            state["player_remaining"] = {
+                "red": float(PLAYER_TIME_SECONDS),
+                "blue": float(PLAYER_TIME_SECONDS),
+            }
+            state["turn_started_at"] = now
+            state["match_deadline"] = now + MATCH_SECONDS
             turn_token = state["turn_token"] = object()
-            state["turn_deadline"] = time.monotonic() + TURN_SECONDS
+            match_token = state["match_token"] = object()
         snapshot = dict(players)
 
     emit("player_ready", {"user_id": user_id}, to=room_code)
@@ -1652,38 +1698,68 @@ def handle_player_ready(data=None):
                 "players": snapshot,
                 "first_turn": "red",
                 "revision": 0,
-                "turn_seconds": TURN_SECONDS,
+                "player_time_seconds": PLAYER_TIME_SECONDS,
+                "red_remaining_seconds": PLAYER_TIME_SECONDS,
+                "blue_remaining_seconds": PLAYER_TIME_SECONDS,
+                "match_seconds": MATCH_SECONDS,
+                "match_remaining_seconds": MATCH_SECONDS,
                 "board": board,
                 "player_names": player_names(snapshot),
                 "player_skins": dict(room_skins.get(room_code, {"red": "classic", "blue": "classic"})),
             },
             to=room_code,
         )
-        socketio.start_background_task(turn_timeout, room_code, turn_token)
+        socketio.start_background_task(player_timeout, room_code, turn_token, float(PLAYER_TIME_SECONDS))
+        socketio.start_background_task(match_timeout, room_code, match_token, float(MATCH_SECONDS))
 
 
-def turn_timeout(room_code, token):
-    socketio.sleep(TURN_SECONDS)
+def player_timeout(room_code, token, wait_seconds):
+    socketio.sleep(max(0.0, wait_seconds))
     with rooms_lock:
         state = room_states.get(room_code)
-        if not state or state.get("turn_token") is not token:
+        players = active_rooms.get(room_code)
+        if (
+            not state
+            or not players
+            or state.get("status") != "playing"
+            or state.get("turn_token") is not token
+        ):
             return
-        skipped = state["turn"]
-        state["deployment_active"] = False
-        state["deployment_pending"] = []
-        state["deployment_history"] = []
-        state["deployment_origin"] = None
-        state["turn"] = game_engine.other_side(skipped)
-        state["revision"] += 1
-        new_token = state["turn_token"] = object()
-        next_turn = state["turn"]
-        state["turn_deadline"] = time.monotonic() + TURN_SECONDS
-        game = game_snapshot(state)
+        winner = game_engine.other_side(state["turn"])
+        snapshot = dict(players)
+        room_states.pop(room_code, None)
 
-    socketio.emit("turn_timeout", {"skipped": skipped, "next_turn": next_turn, "game": game}, to=room_code)
-    socketio.start_background_task(turn_timeout, room_code, new_token)
+    with app.app_context():
+        finish_game(room_code, snapshot, winner, "player_timeout")
 
-def finish_game(room_code, players, winner, reason):
+
+def match_timeout(room_code, token, wait_seconds):
+    socketio.sleep(max(0.0, wait_seconds))
+    with rooms_lock:
+        state = room_states.get(room_code)
+        players = active_rooms.get(room_code)
+        if (
+            not state
+            or not players
+            or state.get("status") != "playing"
+            or state.get("match_token") is not token
+        ):
+            return
+        winner, red_score, blue_score = game_engine.score_winner(state["pieces"])
+        snapshot = dict(players)
+        room_states.pop(room_code, None)
+
+    with app.app_context():
+        finish_game(
+            room_code,
+            snapshot,
+            winner,
+            "match_timeout",
+            scores={"red": red_score, "blue": blue_score},
+        )
+
+
+def finish_game(room_code, players, winner, reason, scores=None):
     with rooms_lock:
         active_rooms.pop(room_code, None)
         room_skins.pop(room_code, None)
@@ -1693,23 +1769,29 @@ def finish_game(room_code, players, winner, reason):
         for s in sids:
             user_rooms.pop(s, None)
 
-    result = "red_win" if winner == "red" else "blue_win"
+    if winner == "red":
+        result = "red_win"
+    elif winner == "blue":
+        result = "blue_win"
+    else:
+        result = "draw"
+    winner_id = players[winner] if winner in ("red", "blue") else None
+
     room = Room.query.filter_by(room_code=room_code).first()
     if room is not None:
         room.status = "closed"
     delta_red, delta_blue = record_match(room_code, players["red"], players["blue"], result)
-    socketio.emit(
-        "game_over",
-        {
-            "result": result,
-            "winner_id": players[winner],
-            "reason": reason,
-            "elo_change": {"red": delta_red, "blue": delta_blue},
-        },
-        to=room_code,
-    )
+    payload = {
+        "result": result,
+        "winner_id": winner_id,
+        "reason": reason,
+        "elo_change": {"red": delta_red, "blue": delta_blue},
+    }
+    if scores is not None:
+        payload["scores"] = scores
+    socketio.emit("game_over", payload, to=room_code)
     for s in sids:
-        leave_room(room_code, sid=s)
+        leave_room(room_code, sid=s, namespace="/")
 
 
 @socketio.on("make_move")
@@ -1741,6 +1823,8 @@ def handle_make_move(data=None):
     winner = reason = None
     turn_changed = False
     turn_token = None
+    next_wait = 0.0
+    auto_declined_draw = False
     with rooms_lock:
         players = active_rooms.get(room_code)
         state = room_states.get(room_code)
@@ -1766,6 +1850,9 @@ def handle_make_move(data=None):
                     state["pieces"], color, piece_id, to_x, to_y, capture_mode, move_stack, carried_ids=carried_ids
                 )
         if not error:
+            if state.get("draw_offer_by") == game_engine.other_side(color):
+                state["draw_offer_by"] = None
+                auto_declined_draw = True
             if move.get("free_action"):
                 state["turn"] = color
             elif state.get("deployment_active"):
@@ -1788,6 +1875,7 @@ def handle_make_move(data=None):
                 state["deployment_origin"] = (first_rem.x, first_rem.y) if first_rem is not None else tuple(from_xy)
                 state["turn"] = color
             else:
+                bank_active_player_time(state)
                 state["deployment_active"] = False
                 state["deployment_pending"] = []
                 state["deployment_history"] = []
@@ -1806,7 +1894,7 @@ def handle_make_move(data=None):
                 room_states.pop(room_code, None)
             elif turn_changed:
                 turn_token = state["turn_token"] = object()
-                state["turn_deadline"] = time.monotonic() + TURN_SECONDS
+                next_wait = state["player_remaining"][state["turn"]]
             snapshot = dict(players)
             next_turn = None if winner else state["turn"]
             game = game_snapshot(state)
@@ -1816,10 +1904,12 @@ def handle_make_move(data=None):
         return
 
     emit("move_made", {"move": move, "next_turn": next_turn, "game": game}, to=room_code)
+    if auto_declined_draw and not winner:
+        emit("draw_declined", {"by": color, "offered_by": game_engine.other_side(color)}, to=room_code)
     if winner:
         finish_game(room_code, snapshot, winner, reason)
     elif turn_changed and turn_token is not None:
-        socketio.start_background_task(turn_timeout, room_code, turn_token)
+        socketio.start_background_task(player_timeout, room_code, turn_token, next_wait)
 
 
 @socketio.on("end_deployment")
@@ -1832,6 +1922,7 @@ def handle_end_deployment(data=None):
 
     winner = reason = None
     turn_token = None
+    next_wait = 0.0
     with rooms_lock:
         players = active_rooms.get(room_code)
         state = room_states.get(room_code)
@@ -1846,6 +1937,7 @@ def handle_end_deployment(data=None):
                 error = "NOT_IN_DEPLOYMENT"
 
         if not error:
+            bank_active_player_time(state)
             state["deployment_active"] = False
             state["deployment_pending"] = []
             state["deployment_history"] = []
@@ -1857,7 +1949,7 @@ def handle_end_deployment(data=None):
                 room_states.pop(room_code, None)
             else:
                 turn_token = state["turn_token"] = object()
-                state["turn_deadline"] = time.monotonic() + TURN_SECONDS
+                next_wait = state["player_remaining"][state["turn"]]
             snapshot = dict(players)
             next_turn = None if winner else state["turn"]
             game = game_snapshot(state)
@@ -1870,7 +1962,7 @@ def handle_end_deployment(data=None):
     if winner:
         finish_game(room_code, snapshot, winner, reason)
     elif turn_token is not None:
-        socketio.start_background_task(turn_timeout, room_code, turn_token)
+        socketio.start_background_task(player_timeout, room_code, turn_token, next_wait)
 
 
 @socketio.on("undo_deployment")
@@ -1912,6 +2004,90 @@ def handle_undo_deployment(data=None):
         return
 
     emit("deployment_updated", {"action": "undo", "by": color, "next_turn": next_turn, "game": game}, to=room_code)
+
+
+@socketio.on("offer_draw")
+def handle_offer_draw(data=None):
+    user_id = connected_users.get(request.sid)
+    room_code = user_rooms.get(request.sid)
+    if user_id is None or room_code is None:
+        emit("error", {"code": "NOT_IN_ROOM", "message": "Bạn chưa vào phòng"})
+        return
+
+    error = None
+    agreed = False
+    offered = False
+    snapshot = None
+    color = None
+    with rooms_lock:
+        players = active_rooms.get(room_code)
+        state = room_states.get(room_code)
+        if not players or not state or state["status"] != "playing":
+            error = ("NOT_PLAYING", "Trận đấu chưa bắt đầu hoặc đã kết thúc")
+        else:
+            color = "red" if players["red"] == user_id else "blue"
+            pending_by = state.get("draw_offer_by")
+            if pending_by == color:
+                error = ("DRAW_ALREADY_OFFERED", "Bạn đã gửi lời xin hòa, đang chờ đối thủ phản hồi")
+            elif pending_by == game_engine.other_side(color):
+                snapshot = dict(players)
+                room_states.pop(room_code, None)
+                agreed = True
+            else:
+                state["draw_offer_by"] = color
+                offered = True
+
+    if error:
+        emit("error", {"code": error[0], "message": error[1]})
+        return
+    if agreed:
+        finish_game(room_code, snapshot, None, "draw_agreement")
+        return
+    if offered:
+        user = db.session.get(User, user_id)
+        emit(
+            "draw_offered",
+            {"by": color, "username": user.username if user is not None else color},
+            to=room_code,
+        )
+
+
+@socketio.on("respond_draw")
+def handle_respond_draw(data=None):
+    user_id = connected_users.get(request.sid)
+    room_code = user_rooms.get(request.sid)
+    if user_id is None or room_code is None:
+        emit("error", {"code": "NOT_IN_ROOM", "message": "Bạn chưa vào phòng"})
+        return
+
+    accept = bool((data or {}).get("accept", False))
+    error = None
+    snapshot = None
+    color = None
+    offered_by = None
+    with rooms_lock:
+        players = active_rooms.get(room_code)
+        state = room_states.get(room_code)
+        if not players or not state or state["status"] != "playing":
+            error = ("NOT_PLAYING", "Trận đấu chưa bắt đầu hoặc đã kết thúc")
+        else:
+            color = "red" if players["red"] == user_id else "blue"
+            offered_by = state.get("draw_offer_by")
+            if offered_by != game_engine.other_side(color):
+                error = ("NO_DRAW_OFFER", "Không có lời xin hòa nào từ đối thủ")
+            elif accept:
+                snapshot = dict(players)
+                room_states.pop(room_code, None)
+            else:
+                state["draw_offer_by"] = None
+
+    if error:
+        emit("error", {"code": error[0], "message": error[1]})
+        return
+    if accept:
+        finish_game(room_code, snapshot, None, "draw_agreement")
+    else:
+        emit("draw_declined", {"by": color, "offered_by": offered_by}, to=room_code)
 
 
 

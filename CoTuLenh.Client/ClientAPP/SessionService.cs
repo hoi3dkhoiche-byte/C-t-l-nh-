@@ -42,12 +42,13 @@ public sealed class SessionService
         }
     }
 
-    public void UpdateElo(int eloDelta, bool isWin)
+    public void UpdateElo(int eloDelta, bool isWin, bool isDraw = false)
     {
         if (CurrentUser != null)
         {
             CurrentUser.EloRating += eloDelta;
-            if (isWin) CurrentUser.Wins++;
+            if (isDraw) CurrentUser.Draws++;
+            else if (isWin) CurrentUser.Wins++;
             else CurrentUser.Losses++;
             OnUserDataChanged?.Invoke();
         }

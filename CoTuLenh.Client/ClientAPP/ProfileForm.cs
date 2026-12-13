@@ -54,6 +54,7 @@ public partial class ProfileForm : BaseForm
             lblTotalMatches.Text = $"Tổng trận: {user.TotalGames}";
             lblWins.Text = $"Thắng: {user.Wins}";
             lblLosses.Text = $"Thua: {user.Losses}";
+            lblDraws.Text = $"Hòa: {user.Draws}";
             lblWinRate.Text = $"Tỉ lệ thắng: {user.WinRate}%";
         }
     }

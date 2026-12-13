@@ -72,11 +72,20 @@ public class ResyncGameDto
     [JsonPropertyName("revision")]
     public long Revision { get; set; }
 
-    [JsonPropertyName("turn_seconds")]
-    public int TurnSeconds { get; set; } = 45;
+    [JsonPropertyName("player_time_seconds")]
+    public int PlayerTimeSeconds { get; set; } = 18 * 60;
 
-    [JsonPropertyName("turn_remaining_seconds")]
-    public int TurnRemainingSeconds { get; set; } = 45;
+    [JsonPropertyName("red_remaining_seconds")]
+    public int RedRemainingSeconds { get; set; } = 18 * 60;
+
+    [JsonPropertyName("blue_remaining_seconds")]
+    public int BlueRemainingSeconds { get; set; } = 18 * 60;
+
+    [JsonPropertyName("match_seconds")]
+    public int MatchSeconds { get; set; } = 30 * 60;
+
+    [JsonPropertyName("match_remaining_seconds")]
+    public int MatchRemainingSeconds { get; set; } = 30 * 60;
 
     [JsonPropertyName("board")]
     public List<ServerPieceDto> Board { get; set; } = new();
@@ -198,8 +207,20 @@ public class GameStartedEvent
     [JsonPropertyName("revision")]
     public long Revision { get; set; }
 
-    [JsonPropertyName("turn_seconds")]
-    public int TurnSeconds { get; set; } = 45;
+    [JsonPropertyName("player_time_seconds")]
+    public int PlayerTimeSeconds { get; set; } = 18 * 60;
+
+    [JsonPropertyName("red_remaining_seconds")]
+    public int RedRemainingSeconds { get; set; } = 18 * 60;
+
+    [JsonPropertyName("blue_remaining_seconds")]
+    public int BlueRemainingSeconds { get; set; } = 18 * 60;
+
+    [JsonPropertyName("match_seconds")]
+    public int MatchSeconds { get; set; } = 30 * 60;
+
+    [JsonPropertyName("match_remaining_seconds")]
+    public int MatchRemainingSeconds { get; set; } = 30 * 60;
 
     [JsonPropertyName("player_names")]
     public ServerPlayerNamesDto? PlayerNames { get; set; }
@@ -289,16 +310,22 @@ public class MoveRejectedEvent
     public string Reason { get; set; } = "";
 }
 
-public class TurnTimeoutEvent
+public class DrawOfferedEvent
 {
-    [JsonPropertyName("skipped")]
-    public string Skipped { get; set; } = "";
+    [JsonPropertyName("by")]
+    public string By { get; set; } = "";
 
-    [JsonPropertyName("next_turn")]
-    public string NextTurn { get; set; } = "";
+    [JsonPropertyName("username")]
+    public string Username { get; set; } = "";
+}
 
-    [JsonPropertyName("game")]
-    public ResyncGameDto? Game { get; set; }
+public class DrawDeclinedEvent
+{
+    [JsonPropertyName("by")]
+    public string By { get; set; } = "";
+
+    [JsonPropertyName("offered_by")]
+    public string OfferedBy { get; set; } = "";
 }
 
 public class OpponentDisconnectedEvent
@@ -311,6 +338,15 @@ public class OpponentDisconnectedEvent
 }
 
 public class EloChangePairDto
+{
+    [JsonPropertyName("red")]
+    public int Red { get; set; }
+
+    [JsonPropertyName("blue")]
+    public int Blue { get; set; }
+}
+
+public class MatchScorePairDto
 {
     [JsonPropertyName("red")]
     public int Red { get; set; }
@@ -332,6 +368,9 @@ public class GameOverEvent
 
     [JsonPropertyName("elo_change")]
     public EloChangePairDto? EloChange { get; set; }
+
+    [JsonPropertyName("scores")]
+    public MatchScorePairDto? Scores { get; set; }
 }
 
 public class SocketErrorEvent
@@ -411,7 +450,8 @@ public sealed class RealtimeService
     public event Action<MoveMadeEvent>? OnMoveMade;
     public event Action<MoveRejectedEvent>? OnMoveRejected;
     public event Action<DeploymentUpdatedEvent>? OnDeploymentUpdated;
-    public event Action<TurnTimeoutEvent>? OnTurnTimeout;
+    public event Action<DrawOfferedEvent>? OnDrawOffered;
+    public event Action<DrawDeclinedEvent>? OnDrawDeclined;
     public event Action<OpponentDisconnectedEvent>? OnOpponentDisconnected;
     public event Action<UserIdEvent>? OnPlayerReconnected;
     public event Action<GameOverEvent>? OnGameOver;
@@ -798,12 +838,21 @@ public sealed class RealtimeService
             return Task.CompletedTask;
         });
 
-        socket.On("turn_timeout", ctx =>
+        socket.On("draw_offered", ctx =>
         {
             if (!ReferenceEquals(_socket, socket)) return Task.CompletedTask;
-            EmitRawGameEvent("turn_timeout", ctx);
-            var ev = TryGetPayload<TurnTimeoutEvent>(ctx);
-            if (ev != null) OnTurnTimeout?.Invoke(ev);
+            EmitRawGameEvent("draw_offered", ctx);
+            var ev = TryGetPayload<DrawOfferedEvent>(ctx);
+            if (ev != null) OnDrawOffered?.Invoke(ev);
+            return Task.CompletedTask;
+        });
+
+        socket.On("draw_declined", ctx =>
+        {
+            if (!ReferenceEquals(_socket, socket)) return Task.CompletedTask;
+            EmitRawGameEvent("draw_declined", ctx);
+            var ev = TryGetPayload<DrawDeclinedEvent>(ctx);
+            if (ev != null) OnDrawDeclined?.Invoke(ev);
             return Task.CompletedTask;
         });
 
@@ -1061,6 +1110,22 @@ public sealed class RealtimeService
             throw new InvalidOperationException(_lastConnectionError ?? "Đã mất kết nối máy chủ. Vui lòng thử kết nối lại.");
 
         return _socket.EmitAsync("undo_deployment", [new { }]);
+    }
+
+    public Task OfferDrawAsync()
+    {
+        if (_socket == null || !_socket.Connected)
+            throw new InvalidOperationException(_lastConnectionError ?? "Đã mất kết nối máy chủ. Vui lòng thử kết nối lại.");
+
+        return _socket.EmitAsync("offer_draw", [new { }]);
+    }
+
+    public Task RespondDrawAsync(bool accept)
+    {
+        if (_socket == null || !_socket.Connected)
+            throw new InvalidOperationException(_lastConnectionError ?? "Đã mất kết nối máy chủ. Vui lòng thử kết nối lại.");
+
+        return _socket.EmitAsync("respond_draw", [new { accept }]);
     }
 
     public async Task<bool> SendChatAsync(string message)

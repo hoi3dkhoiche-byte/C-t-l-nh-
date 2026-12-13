@@ -128,7 +128,7 @@ partial class GamePlayForm
         lblOpponentName.Location = new Point(8, 8);
         lblOpponentName.AutoSize = true;
 
-        lblOpponentTimer.Text = "00:45";
+        lblOpponentTimer.Text = "18:00";
         lblOpponentTimer.Font = new Font("Segoe UI", 15F, FontStyle.Bold);
         lblOpponentTimer.ForeColor = Color.FromArgb(44, 62, 80);
         lblOpponentTimer.Location = new Point(8, 38);
@@ -210,7 +210,7 @@ partial class GamePlayForm
         lblPlayerName.Location = new Point(8, 8);
         lblPlayerName.AutoSize = true;
 
-        lblPlayerTimer.Text = "00:45";
+        lblPlayerTimer.Text = "18:00";
         lblPlayerTimer.Font = new Font("Segoe UI", 15F, FontStyle.Bold);
         lblPlayerTimer.ForeColor = Color.FromArgb(44, 62, 80);
         lblPlayerTimer.Location = new Point(8, 38);

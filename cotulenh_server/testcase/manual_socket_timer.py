@@ -26,7 +26,11 @@ def make_client(name, token):
         if event in ("leaderboard_updated", "player_ready", "room_joined", "player_joined"):
             return
         if event == "game_started":
-            data = {"turn_seconds": data["turn_seconds"], "first_turn": data["first_turn"]}
+            data = {
+                "player_time_seconds": data["player_time_seconds"],
+                "match_seconds": data["match_seconds"],
+                "first_turn": data["first_turn"],
+            }
         if event == "move_made":
             m = data["move"]
             data = f"#{m['no']} {m['by']} {m['piece_id']} lượt_sau={data['next_turn']}"

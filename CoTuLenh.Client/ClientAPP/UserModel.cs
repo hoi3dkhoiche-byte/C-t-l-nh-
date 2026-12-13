@@ -41,10 +41,12 @@ public class UserModel
 
     public int TotalGames => Wins + Losses + Draws;
 
+    public int DecidedGames => Wins + Losses;
+
     [JsonPropertyName("win_rate")]
     public double WinRate
     {
-        get => TotalGames == 0 ? 0 : Math.Round((double)Wins / TotalGames * 100, 1);
+        get => DecidedGames == 0 ? 0 : Math.Round((double)Wins / DecidedGames * 100, 1);
         set { }
     }
 }

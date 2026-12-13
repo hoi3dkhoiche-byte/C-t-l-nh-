@@ -49,6 +49,8 @@ class EventInbox:
 
 
 class LanServerFixture(unittest.TestCase):
+    EXTRA_ENV = {}
+
     @classmethod
     def setUpClass(cls):
         cls.scratch = tempfile.TemporaryDirectory(prefix="cotulenh-lan-smoke-")
@@ -67,13 +69,15 @@ class LanServerFixture(unittest.TestCase):
             JWT_SECRET_KEY="isolated-lan-smoke-test-secret-at-least-32-chars",
             HOST="127.0.0.1" if address == "127.0.0.1" else "0.0.0.0",
             PORT=str(port),
-            TURN_SECONDS="10",
+            PLAYER_TIME_SECONDS="10",
+            MATCH_SECONDS="30",
             RECONNECT_TIMEOUT="60",
             FLASK_DEBUG="0",
             PYTHONUNBUFFERED="1",
             PYTHONUTF8="1",
             PYTHONIOENCODING="utf-8",
         )
+        env.update(cls.EXTRA_ENV)
         flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
         migrated = subprocess.run(
             [sys.executable, "-m", "flask", "--app", "main", "db", "upgrade"],
@@ -238,29 +242,32 @@ class LanServerSmokeTest(LanServerFixture):
             self.assertEqual(profile["elo_rating"], 1200 + delta)
             self.assertEqual(profile["reputation"], reputation)
 
-    def test_turn_timeout_broadcasts_same_board_and_new_turn(self):
-        _, _, _, red, blue, red_events, blue_events, started = self.running_match("timer")
-        timeout = red_events.wait("turn_timeout", timeout=15)
-        self.assertEqual(timeout, blue_events.wait("turn_timeout"))
-        self.assertEqual(timeout["skipped"], "red")
-        self.assertEqual(timeout["next_turn"], "blue")
-        game = timeout["game"]
-        self.assertEqual(game["board"], started["board"])
-        self.assertEqual(game["turn"], "blue")
-        self.assertEqual(game["move_count"], 0)
-        self.assertEqual(game["turn_seconds"], 10)
-        self.assertGreaterEqual(game["turn_remaining_seconds"], 9)
-        self.assertLessEqual(game["turn_remaining_seconds"], 10)
-        blue.emit("make_move", {
-            "piece_id": "b_inf2", "from_x": 10, "from_y": 7, "to_x": 10, "to_y": 6,
+    def test_player_clock_pauses_on_opponent_turn_and_times_out(self):
+        _, red_login, _, red, blue, red_events, blue_events, started = self.running_match("timer")
+        self.assertEqual(started["player_time_seconds"], 10)
+        self.assertEqual(started["red_remaining_seconds"], 10)
+        self.assertEqual(started["blue_remaining_seconds"], 10)
+        self.assertEqual(started["match_seconds"], 30)
+        self.assertEqual(started["match_remaining_seconds"], 30)
+
+        # Red thinks for ~2s, then moves: Red's clock decreases, Blue's stays paused at 10s.
+        time.sleep(2.1)
+        red.emit("make_move", {
+            "piece_id": "r_inf2", "from_x": 10, "from_y": 4, "to_x": 10, "to_y": 5,
         })
         move = red_events.wait("move_made")
         self.assertEqual(move, blue_events.wait("move_made"))
-        self.assertEqual(move["next_turn"], "red")
-        self.assertEqual(move["game"]["move_count"], 1)
-        red.emit("leave_room", {})
-        blue_events.wait("game_over")
-        red_events.wait("room_left")
+        self.assertEqual(move["next_turn"], "blue")
+        game = move["game"]
+        self.assertLess(game["red_remaining_seconds"], 10)
+        self.assertEqual(game["blue_remaining_seconds"], 10)
+
+        # Blue does not move -> Blue runs out of its 10s clock and loses on player_timeout.
+        over = red_events.wait("game_over", timeout=15)
+        self.assertEqual(over, blue_events.wait("game_over"))
+        self.assertEqual(over["result"], "red_win")
+        self.assertEqual(over["reason"], "player_timeout")
+        self.assertEqual(over["winner_id"], red_login["user"]["id"])
 
     def test_two_players_move_reconnect_and_finish(self):
         red_login = self.register_and_login("lan_smoke_red")
@@ -376,12 +383,92 @@ class LanServerSmokeTest(LanServerFixture):
         red.emit("join_room", {"room_code": new_room})
         self.assertEqual(red_events.wait("room_joined", 1)["room_code"], new_room)
 
+    def test_draw_offer_decline_and_accept_updates_history_without_changing_win_rate(self):
+        _, red_login, blue_login, red, blue, red_events, blue_events, _ = self.running_match("draw_offer")
+
+        # Red offers draw -> both receive draw_offered; Blue declines -> both receive draw_declined.
+        red.emit("offer_draw", {})
+        offered = red_events.wait("draw_offered")
+        self.assertEqual(offered, blue_events.wait("draw_offered"))
+        self.assertEqual(offered["by"], "red")
+
+        blue.emit("respond_draw", {"accept": False})
+        declined = red_events.wait("draw_declined")
+        self.assertEqual(declined, blue_events.wait("draw_declined"))
+        self.assertEqual(declined["by"], "blue")
+        self.assertEqual(declined["offered_by"], "red")
+
+        # Blue offers draw -> Red accepts -> both receive game_over with draw_agreement.
+        blue.emit("offer_draw", {})
+        offered2 = red_events.wait("draw_offered", 1)
+        self.assertEqual(offered2, blue_events.wait("draw_offered", 1))
+        self.assertEqual(offered2["by"], "blue")
+
+        red.emit("respond_draw", {"accept": True})
+        over = red_events.wait("game_over")
+        self.assertEqual(over, blue_events.wait("game_over"))
+        self.assertEqual(over["result"], "draw")
+        self.assertEqual(over["reason"], "draw_agreement")
+        self.assertIsNone(over["winner_id"])
+
+        for login in (red_login, blue_login):
+            history = self.api("GET", "/api/matches/history", login["access_token"])
+            self.assertEqual(len(history), 1)
+            self.assertEqual(history[0]["result"], "Hòa")
+            profile = self.api("GET", "/api/auth/me", login["access_token"])["user"]
+            self.assertEqual(profile["draws"], 1)
+
+        leaderboard = self.api("GET", "/api/leaderboard")
+        for username in (red_login["user"]["username"], blue_login["user"]["username"]):
+            entry = next(item for item in leaderboard if item["username"] == username)
+            self.assertEqual(entry["draws"], 1)
+            self.assertEqual(entry["win_rate"], 0.0)
+
     def test_jwt_access_token_lifetime_exceeds_match_duration(self):
         login = self.register_and_login("jwt_ttl")
         payload_b64 = login["access_token"].split(".")[1]
         payload_b64 += "=" * (-len(payload_b64) % 4)
         payload = json.loads(base64.urlsafe_b64decode(payload_b64))
         self.assertGreaterEqual(payload["exp"] - payload["iat"], 24 * 3600)
+
+
+class MatchTimeoutSmokeTest(LanServerFixture):
+    EXTRA_ENV = {"PLAYER_TIME_SECONDS": "20", "MATCH_SECONDS": "4"}
+
+    def test_match_timeout_draw_when_scores_equal_even_with_player_time_left(self):
+        _, _, _, red, blue, red_events, blue_events, started = self.running_match("match_draw")
+        self.assertEqual(started["player_time_seconds"], 20)
+        self.assertEqual(started["match_seconds"], 4)
+
+        # Neither player runs out of 20s player clock, yet 4s match limit ends the game as a draw.
+        over = red_events.wait("game_over", timeout=10)
+        self.assertEqual(over, blue_events.wait("game_over"))
+        self.assertEqual(over["result"], "draw")
+        self.assertIsNone(over["winner_id"])
+        self.assertEqual(over["reason"], "match_timeout")
+        self.assertEqual(over["scores"]["red"], over["scores"]["blue"])
+
+    def test_match_timeout_awards_win_by_piece_score_even_with_player_time_left(self):
+        _, red_login, _, red, blue, red_events, blue_events, _ = self.running_match("match_score")
+        # Red's AirForce captures Blue's Infantry at (10, 7) (outside Anti-Air fire ring) -> Red leads by 10 points.
+        moves = [
+            (red, {"piece_id": "r_air1", "from_x": 4, "from_y": 1, "to_x": 4, "to_y": 5}),
+            (blue, {"piece_id": "b_inf1", "from_x": 2, "from_y": 7, "to_x": 2, "to_y": 6}),
+            (red, {"piece_id": "r_air1", "from_x": 4, "from_y": 5, "to_x": 8, "to_y": 5}),
+            (blue, {"piece_id": "b_inf1", "from_x": 2, "from_y": 6, "to_x": 2, "to_y": 7}),
+            (red, {"piece_id": "r_air1", "from_x": 8, "from_y": 5, "to_x": 10, "to_y": 7}),
+        ]
+        for idx, (client, mv) in enumerate(moves):
+            client.emit("make_move", mv)
+            red_events.wait("move_made", idx)
+            blue_events.wait("move_made", idx)
+
+        over = red_events.wait("game_over", timeout=10)
+        self.assertEqual(over, blue_events.wait("game_over"))
+        self.assertEqual(over["result"], "red_win")
+        self.assertEqual(over["reason"], "match_timeout")
+        self.assertEqual(over["winner_id"], red_login["user"]["id"])
+        self.assertGreater(over["scores"]["red"], over["scores"]["blue"])
 
 
 if __name__ == "__main__":

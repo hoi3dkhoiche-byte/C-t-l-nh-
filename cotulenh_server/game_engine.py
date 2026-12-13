@@ -888,3 +888,21 @@ def check_winner(pieces, next_side, deployment_active=False):
             return other_side(next_side), "no_legal_moves"
 
     return None, None
+
+
+def calculate_scores(pieces):
+    """Tính tổng điểm quân còn sống trên bàn cờ của mỗi phe."""
+    red_score = sum(p.score for p in pieces if p.alive and p.side == "red")
+    blue_score = sum(p.score for p in pieces if p.alive and p.side == "blue")
+    return red_score, blue_score
+
+
+def score_winner(pieces):
+    """Phân định thắng thua theo tổng điểm quân còn sống: trả về (winner, red_score, blue_score)."""
+    red_score, blue_score = calculate_scores(pieces)
+    if red_score > blue_score:
+        return "red", red_score, blue_score
+    if blue_score > red_score:
+        return "blue", red_score, blue_score
+    return None, red_score, blue_score
+

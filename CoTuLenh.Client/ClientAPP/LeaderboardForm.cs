@@ -109,7 +109,7 @@ public partial class LeaderboardForm : BaseForm
         var me = SessionService.Instance.CurrentUser;
         if (me != null)
         {
-            lblMyRank.Text = $"Vị trí của bạn ({me.Username}): ELO {me.EloRating} | {me.Wins} Thắng";
+            lblMyRank.Text = $"Vị trí của bạn ({me.Username}): ELO {me.EloRating} | {me.Wins} Thắng - {me.Losses} Thua - {me.Draws} Hòa";
         }
     }
 

@@ -510,7 +510,9 @@ public partial class HistoryForm : BaseForm
         if (_allMatches.Count > 0 && _allMatches.Count >= (me?.TotalGames ?? 0))
         {
             int wins = _allMatches.Count(m => m.Result == "Thắng");
-            winRate = Math.Round((double)wins / _allMatches.Count * 100.0, 1);
+            int losses = _allMatches.Count(m => m.Result == "Thua");
+            int decided = wins + losses;
+            winRate = decided == 0 ? 0.0 : Math.Round((double)wins / decided * 100.0, 1);
         }
         else
         {
@@ -964,8 +966,11 @@ public partial class HistoryForm : BaseForm
 
         private static void DrawStatsCol(Graphics g, float x, float cy, MatchModel m)
         {
-            bool eloPos = m.EloChange >= 0;
-            Color eloColor = eloPos ? BattlefieldTheme.TextSuccess : BattlefieldTheme.TextRedTeam;
+            bool eloPos = m.EloChange > 0;
+            bool eloNeg = m.EloChange < 0;
+            Color eloColor = eloPos
+                ? BattlefieldTheme.TextSuccess
+                : (eloNeg ? BattlefieldTheme.TextRedTeam : BattlefieldTheme.TextSecondary);
 
             // Vector trend arrow
             using (var arrowPen = new Pen(eloColor, 1.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
@@ -983,7 +988,7 @@ public partial class HistoryForm : BaseForm
                     g.DrawLine(arrowPen, x + 11f, ay - 2f, x + 15f, ay - 2f);
                     g.DrawLine(arrowPen, x + 15f, ay - 2f, x + 15f, ay + 2f);
                 }
-                else
+                else if (eloNeg)
                 {
                     g.DrawLines(arrowPen, new[]
                     {
@@ -995,11 +1000,17 @@ public partial class HistoryForm : BaseForm
                     g.DrawLine(arrowPen, x + 11f, ay + 5f, x + 15f, ay + 5f);
                     g.DrawLine(arrowPen, x + 15f, ay + 5f, x + 15f, ay + 1f);
                 }
+                else
+                {
+                    g.DrawLine(arrowPen, x + 1f, ay + 2f, x + 15f, ay + 2f);
+                }
             }
 
             using var eloFont = new Font("Segoe UI", 9.8F, FontStyle.Bold);
             using var eloBrush = new SolidBrush(eloColor);
-            string eloStr = $"{(m.EloChange >= 0 ? "+" : "")}{m.EloChange} ELO";
+            string eloStr = m.EloChange > 0
+                ? $"+{m.EloChange} ELO"
+                : $"{m.EloChange} ELO";
             g.DrawString(eloStr, eloFont, eloBrush, x + 20f, cy - 20f);
 
             // Coin bet line

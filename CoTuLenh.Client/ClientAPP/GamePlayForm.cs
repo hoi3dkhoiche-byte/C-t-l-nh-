@@ -4,21 +4,25 @@ namespace ClientAPP;
 
 public partial class GamePlayForm : BaseForm
 {
+    private const int DefaultPlayerTimeSeconds = 18 * 60;
+    private const int DefaultMatchSeconds = 30 * 60;
+
     private readonly RoomModel _room;
     private readonly bool _isOnline;
     private readonly string _myColor;
     private readonly List<ServerPieceDto>? _initialServerBoard;
     private readonly string _initialTurn;
-    private readonly int _turnDurationSeconds;
 
     private int moveCount = 1;
     private int _lastMoveNumber = 0;
     private long _lastServerRevision = -1;
     private bool _waitingForResync = false;
-    private int currentTurnSeconds = 45;
-    private int totalMatchSeconds = 30 * 60; // Chế độ Tấn công tổng lực: 30 phút (1800 giây)
+    private int redRemainingSeconds = DefaultPlayerTimeSeconds;
+    private int blueRemainingSeconds = DefaultPlayerTimeSeconds;
+    private int totalMatchSeconds = DefaultMatchSeconds; // Giới hạn tổng ván đấu: 30 phút (1800 giây)
     private bool isBotEnabled = false;
     private bool _matchFinished = false;
+    private bool _drawOfferPending = false;
     private Button? btnToggleBot;
     private Label? lblMatchTimer;
 
@@ -28,9 +32,10 @@ public partial class GamePlayForm : BaseForm
         string myColor = "red",
         List<ServerPieceDto>? initialBoard = null,
         string initialTurn = "red",
-        int turnSeconds = 45,
         int initialMoveCount = 1,
-        int? initialTurnRemainingSeconds = null,
+        int? initialRedRemainingSeconds = null,
+        int? initialBlueRemainingSeconds = null,
+        int? initialMatchRemainingSeconds = null,
         long initialRevision = -1,
         string? redSkinId = null,
         string? blueSkinId = null)
@@ -40,10 +45,15 @@ public partial class GamePlayForm : BaseForm
         _myColor = myColor;
         _initialServerBoard = initialBoard;
         _initialTurn = initialTurn;
-        _turnDurationSeconds = turnSeconds > 0 ? turnSeconds : 45;
-        currentTurnSeconds = initialTurnRemainingSeconds.HasValue && initialTurnRemainingSeconds.Value >= 0
-            ? initialTurnRemainingSeconds.Value
-            : _turnDurationSeconds;
+        redRemainingSeconds = initialRedRemainingSeconds.HasValue && initialRedRemainingSeconds.Value >= 0
+            ? initialRedRemainingSeconds.Value
+            : DefaultPlayerTimeSeconds;
+        blueRemainingSeconds = initialBlueRemainingSeconds.HasValue && initialBlueRemainingSeconds.Value >= 0
+            ? initialBlueRemainingSeconds.Value
+            : DefaultPlayerTimeSeconds;
+        totalMatchSeconds = initialMatchRemainingSeconds.HasValue && initialMatchRemainingSeconds.Value >= 0
+            ? initialMatchRemainingSeconds.Value
+            : DefaultMatchSeconds;
         moveCount = Math.Max(1, initialMoveCount);
         _lastMoveNumber = Math.Max(0, moveCount - 1);
         _lastServerRevision = initialRevision;
@@ -92,6 +102,19 @@ public partial class GamePlayForm : BaseForm
             RankProgressionTracker.OnMatchStarted(RankSystem.Resolve(me.EloRating));
         }
 
+        // Đồng hồ giới hạn tổng trận đấu 30 phút (áp dụng cho cả Online và Offline)
+        lblMatchTimer = new Label
+        {
+            Text = $"TỔNG VÁN: {Math.Max(0, totalMatchSeconds) / 60:D2}:{Math.Max(0, totalMatchSeconds) % 60:D2}",
+            Location = new Point(10, 602),
+            Size = new Size(240, 28),
+            TextAlign = ContentAlignment.MiddleCenter,
+            BackColor = BattlefieldTheme.BgPanel,
+            ForeColor = BattlefieldTheme.AccentBrass,
+            Font = new Font("Segoe UI", 10F, FontStyle.Bold)
+        };
+        pnlRight.Controls.Add(lblMatchTimer);
+
         if (_isOnline)
         {
             this.Text = $"Cờ Tư Lệnh Online - Phòng {_room.RoomCode} ({(_myColor == "red" ? "PHE ĐỎ" : "PHE XANH")})";
@@ -101,28 +124,12 @@ public partial class GamePlayForm : BaseForm
             board.InputEnabled = RealtimeService.Instance.IsConnected;
             SubscribeOnlineEvents();
 
-            btnDraw.Enabled = false;
-            btnDraw.BackColor = BattlefieldTheme.AccentSteelBtn;
-
             AddChatLine($"[Hệ thống] Trận đấu LAN/Online phòng {_room.RoomCode} bắt đầu!");
             AddChatLine($"[Hệ thống] Bạn cầm quân {(_myColor == "red" ? "PHE ĐỎ (Nửa dưới Y=0..4)" : "PHE XANH (Y=7..11 - Bàn cờ đã xoay về phía bạn)")}.");
-            AddChatLine($"[Hệ thống] Thời gian mỗi lượt: {_turnDurationSeconds} giây.");
+            AddChatLine("[Hệ thống] Mỗi bên có tổng 18 phút suy nghĩ; sau 30 phút trận đấu tự kết thúc và phân định thắng thua bằng cộng điểm quân.");
         }
         else
         {
-            // Đồng hồ tổng trận đấu 30 phút (Chế độ Tấn công tổng lực)
-            lblMatchTimer = new Label
-            {
-                Text = "TỔNG LỰC: 30:00",
-                Location = new Point(10, 602),
-                Size = new Size(240, 28),
-                TextAlign = ContentAlignment.MiddleCenter,
-                BackColor = BattlefieldTheme.BgPanel,
-                ForeColor = BattlefieldTheme.AccentBrass,
-                Font = new Font("Segoe UI", 10F, FontStyle.Bold)
-            };
-            pnlRight.Controls.Add(lblMatchTimer);
-
             // Nút chuyển đổi chế độ Bot / Tự cầm 2 bên khi tập luyện Offline
             btnToggleBot = new Button
             {
@@ -149,8 +156,8 @@ public partial class GamePlayForm : BaseForm
             };
             pnlRight.Controls.Add(btnToggleBot);
 
-            AddChatLine("[Hệ thống] Trận đấu Cờ Tư Lệnh bắt đầu! (Chế độ: TẤN CÔNG TỔNG LỰC - 30 phút)");
-            AddChatLine("[Hệ thống] Điều kiện thắng: Diệt Tư lệnh đối phương (+50đ) hoặc hơn tổng điểm sau 30 phút.");
+            AddChatLine("[Hệ thống] Trận đấu Cờ Tư Lệnh bắt đầu! (18 phút/bên - Giới hạn 30 phút)");
+            AddChatLine("[Hệ thống] Điều kiện thắng: Diệt Tư lệnh đối phương, đối phương hết 18 phút, hoặc hơn tổng điểm quân sau 30 phút.");
             AddChatLine("[Hệ thống] Lượt đầu tiên: PHE ĐỎ");
         }
 
@@ -170,7 +177,6 @@ public partial class GamePlayForm : BaseForm
             }
 
             board.EndDeployment();
-            currentTurnSeconds = _turnDurationSeconds;
             UpdateTimerLabels();
             UpdateTurnDisplay();
             UpdateScores();
@@ -245,10 +251,13 @@ public partial class GamePlayForm : BaseForm
         int innerW = Math.Max(150, pnlRight.ClientSize.Width - pad * 2);
         int bottomY = pnlRight.ClientSize.Height - pad;
 
-        if (btnToggleBot != null && lblMatchTimer != null)
+        if (btnToggleBot != null)
         {
             btnToggleBot.SetBounds(pad, bottomY - 34, innerW, 34);
             bottomY -= 38;
+        }
+        if (lblMatchTimer != null)
+        {
             lblMatchTimer.SetBounds(pad, bottomY - 26, innerW, 26);
             bottomY -= 32;
         }
@@ -305,7 +314,8 @@ public partial class GamePlayForm : BaseForm
         rt.OnMoveMade += HandleServerMoveMade;
         rt.OnMoveRejected += HandleServerMoveRejected;
         rt.OnDeploymentUpdated += HandleServerDeploymentUpdated;
-        rt.OnTurnTimeout += HandleServerTurnTimeout;
+        rt.OnDrawOffered += HandleServerDrawOffered;
+        rt.OnDrawDeclined += HandleServerDrawDeclined;
         rt.OnOpponentDisconnected += HandleOpponentDisconnected;
         rt.OnPlayerReconnected += HandlePlayerReconnected;
         rt.OnRoomJoined += HandleRoomRejoinedResync;
@@ -323,7 +333,8 @@ public partial class GamePlayForm : BaseForm
         rt.OnMoveMade -= HandleServerMoveMade;
         rt.OnMoveRejected -= HandleServerMoveRejected;
         rt.OnDeploymentUpdated -= HandleServerDeploymentUpdated;
-        rt.OnTurnTimeout -= HandleServerTurnTimeout;
+        rt.OnDrawOffered -= HandleServerDrawOffered;
+        rt.OnDrawDeclined -= HandleServerDrawDeclined;
         rt.OnOpponentDisconnected -= HandleOpponentDisconnected;
         rt.OnPlayerReconnected -= HandlePlayerReconnected;
         rt.OnRoomJoined -= HandleRoomRejoinedResync;
@@ -412,7 +423,9 @@ public partial class GamePlayForm : BaseForm
         if (snapshot.Revision >= 0 && snapshot.Revision < _lastServerRevision) return false;
 
         board.LoadBoardFromServer(snapshot.Board, snapshot.Turn, snapshot.DeploymentPending, snapshot.CanUndoDeployment);
-        currentTurnSeconds = snapshot.TurnRemainingSeconds > 0 ? snapshot.TurnRemainingSeconds : _turnDurationSeconds;
+        redRemainingSeconds = Math.Max(0, snapshot.RedRemainingSeconds);
+        blueRemainingSeconds = Math.Max(0, snapshot.BlueRemainingSeconds);
+        totalMatchSeconds = Math.Max(0, snapshot.MatchRemainingSeconds);
         _lastMoveNumber = snapshot.MoveCount;
         moveCount = _lastMoveNumber + 1;
         if (snapshot.Revision >= 0) _lastServerRevision = snapshot.Revision;
@@ -446,7 +459,6 @@ public partial class GamePlayForm : BaseForm
                 else
                 {
                     board.ApplyServerMove(m, ev.NextTurn);
-                    currentTurnSeconds = _turnDurationSeconds;
                 }
 
                 string sideLabel = m.By == "red" ? "Đỏ" : "Xanh";
@@ -512,7 +524,6 @@ public partial class GamePlayForm : BaseForm
             else if (!string.IsNullOrEmpty(ev.NextTurn))
             {
                 board.SetServerTurn(ev.NextTurn);
-                currentTurnSeconds = _turnDurationSeconds;
             }
 
             UpdateTimerLabels();
@@ -556,27 +567,54 @@ public partial class GamePlayForm : BaseForm
         });
     }
 
-    private void HandleServerTurnTimeout(TurnTimeoutEvent ev)
+    private void HandleServerDrawOffered(DrawOfferedEvent ev)
+    {
+        RunOnUi(async () =>
+        {
+            if (_matchFinished || IsDisposed) return;
+
+            if (ev.By == _myColor)
+            {
+                _drawOfferPending = true;
+                btnDraw.Enabled = false;
+                btnDraw.Text = "Đang xin hòa...";
+                AddChatLine("[Hệ thống] Bạn đã gửi lời đề nghị hòa. Đang chờ đối thủ phản hồi...");
+                return;
+            }
+
+            string oppName = string.IsNullOrWhiteSpace(ev.Username) ? "Đối thủ" : ev.Username;
+            AddChatLine($"[Hệ thống] {oppName} gửi lời đề nghị HÒA trận đấu.");
+            bool accepted = Confirm($"{oppName} muốn xin HÒA ván đấu này.\nBạn có đồng ý hòa không?", "Lời đề nghị hòa");
+            if (_matchFinished || IsDisposed) return;
+
+            try
+            {
+                await RealtimeService.Instance.RespondDrawAsync(accepted);
+            }
+            catch (Exception ex)
+            {
+                AddChatLine($"[Hệ thống] Không gửi được phản hồi hòa: {ex.Message}");
+            }
+        });
+    }
+
+    private void HandleServerDrawDeclined(DrawDeclinedEvent ev)
     {
         RunOnUi(() =>
         {
-            board.CancelAnimationAndFlush();
-            if (ev.Game != null)
+            if (_matchFinished || IsDisposed) return;
+            _drawOfferPending = false;
+            btnDraw.Enabled = true;
+            btnDraw.Text = "Xin hoà";
+
+            if (ev.OfferedBy == _myColor)
             {
-                if (!TryApplyAuthoritativeSnapshot(ev.Game)) return;
+                AddChatLine("[Hệ thống] Đối thủ đã từ chối lời đề nghị hòa.");
             }
             else
             {
-                board.SetServerTurn(ev.NextTurn);
-                currentTurnSeconds = _turnDurationSeconds;
+                AddChatLine("[Hệ thống] Đã hủy / từ chối lời đề nghị hòa.");
             }
-
-            UpdateTimerLabels();
-            UpdateTurnDisplay();
-            UpdateScores();
-
-            string skippedVi = ev.Skipped == "red" ? "Phe Đỏ" : "Phe Xanh";
-            AddChatLine($"[Hệ thống] ⏰ {skippedVi} hết thời gian suy nghĩ và bị mất lượt!");
         });
     }
 
@@ -671,12 +709,37 @@ public partial class GamePlayForm : BaseForm
                         ? "Đối thủ mất kết nối quá thời gian quy định!"
                         : "Bạn mất kết nối quá thời gian quy định!"
                 ),
+                "player_timeout" => (
+                    MatchEndReason.TimeExpired,
+                    "HẾT GIỜ ĐI QUÂN",
+                    isVictory
+                        ? "Đối thủ đã hết 18 phút suy nghĩ!"
+                        : "Bạn đã hết 18 phút suy nghĩ!"
+                ),
+                "match_timeout" => (
+                    MatchEndReason.TimeExpired,
+                    "HẾT 30 PHÚT VÁN ĐẤU",
+                    isDraw
+                        ? $"Hết 30 phút thi đấu! Hai bên hòa điểm quân ({ev.Scores?.Red ?? 0}đ - {ev.Scores?.Blue ?? 0}đ)."
+                        : (isVictory
+                            ? $"Hết 30 phút thi đấu! Bạn thắng điểm quân ({ev.Scores?.Red ?? 0}đ vs {ev.Scores?.Blue ?? 0}đ)."
+                            : $"Hết 30 phút thi đấu! Đối thủ thắng điểm quân ({ev.Scores?.Red ?? 0}đ vs {ev.Scores?.Blue ?? 0}đ).")
+                ),
+                "draw_agreement" => (
+                    MatchEndReason.DrawAgreement,
+                    "THỎA THUẬN HÒA",
+                    "Hai bên đã đồng ý kết thúc ván đấu với kết quả hòa."
+                ),
                 _ => (
                     MatchEndReason.Other,
                     "KẾT THÚC VÁN ĐẤU",
                     $"Kết thúc ván đấu ({ev.Reason})"
                 )
             };
+
+            string? extraSummary = ev.Scores != null
+                ? $"Điểm lực lượng: Đỏ {ev.Scores.Red}đ - Xanh {ev.Scores.Blue}đ"
+                : null;
 
             var refreshedUser = await AuthService.GetMeAsync();
             if (refreshedUser != null)
@@ -697,6 +760,7 @@ public partial class GamePlayForm : BaseForm
                 ReasonTitle = reasonTitle,
                 ReasonDetail = reasonVi,
                 ModeLabel = "TRẬN ĐẤU ONLINE",
+                ExtraSummary = extraSummary,
                 EloDelta = myEloDelta,
                 CurrentElo = refreshedUser?.EloRating ?? SessionService.Instance.CurrentUser?.EloRating,
                 OldRank = oldRank,
@@ -759,40 +823,58 @@ public partial class GamePlayForm : BaseForm
 
     private void UpdateTimerLabels()
     {
-        int cur = Math.Max(0, currentTurnSeconds);
-        string activeStr = $"{cur / 60:D2}:{cur % 60:D2}";
-        string idleStr = $"{_turnDurationSeconds / 60:D2}:{_turnDurationSeconds % 60:D2}";
+        int red = Math.Max(0, redRemainingSeconds);
+        int blue = Math.Max(0, blueRemainingSeconds);
+        string redStr = $"{red / 60:D2}:{red % 60:D2}";
+        string blueStr = $"{blue / 60:D2}:{blue % 60:D2}";
 
         string bottomSide = board.IsFlipped ? "blue" : "red";
-        if (board.CurrentTurn == bottomSide)
+        if (bottomSide == "blue")
         {
-            lblPlayerTimer.Text = activeStr;
-            lblOpponentTimer.Text = idleStr;
+            lblPlayerTimer.Text = blueStr;
+            lblOpponentTimer.Text = redStr;
         }
         else
         {
-            lblOpponentTimer.Text = activeStr;
-            lblPlayerTimer.Text = idleStr;
+            lblPlayerTimer.Text = redStr;
+            lblOpponentTimer.Text = blueStr;
+        }
+
+        if (lblMatchTimer != null)
+        {
+            int mins = Math.Max(0, totalMatchSeconds) / 60;
+            int secs = Math.Max(0, totalMatchSeconds) % 60;
+            lblMatchTimer.Text = $"TỔNG VÁN: {mins:D2}:{secs:D2}";
         }
     }
 
     private void GameTimer_Tick(object? sender, EventArgs e)
     {
-        if (board.IsAnimating) return;
+        if (_matchFinished || board.IsAnimating) return;
 
-        // 1. Đếm ngược đồng hồ tổng 30 phút (Tấn công tổng lực)
+        // 1. Đếm ngược đồng hồ giới hạn tổng 30 phút
         if (totalMatchSeconds > 0)
         {
             totalMatchSeconds--;
         }
-        if (lblMatchTimer != null)
+
+        // 2. Đếm ngược đồng hồ 18 phút của phe đang tới lượt (tạm ngưng phe còn lại)
+        if (board.CurrentTurn == "red")
         {
-            int mins = Math.Max(0, totalMatchSeconds) / 60;
-            int secs = Math.Max(0, totalMatchSeconds) % 60;
-            lblMatchTimer.Text = $"TỔNG LỰC: {mins:D2}:{secs:D2}";
+            if (redRemainingSeconds > 0) redRemainingSeconds--;
+        }
+        else
+        {
+            if (blueRemainingSeconds > 0) blueRemainingSeconds--;
         }
 
-        if (!_isOnline && totalMatchSeconds <= 0)
+        UpdateTimerLabels();
+
+        // Khi đấu Online: Server là bên quyết định hết giờ qua sự kiện 'game_over'
+        if (_isOnline) return;
+
+        // Hết 30 phút: tự kết thúc và phân định thắng thua bằng cộng điểm quân
+        if (totalMatchSeconds <= 0)
         {
             int redScore = board.Pieces.Where(p => p.Side == "red" && p.IsAlive).Sum(p => p.Score);
             int blueScore = board.Pieces.Where(p => p.Side == "blue" && p.IsAlive).Sum(p => p.Score);
@@ -801,8 +883,8 @@ public partial class GamePlayForm : BaseForm
                 EndOfflineGame(
                     MatchOutcome.Victory,
                     MatchEndReason.TimeExpired,
-                    "HẾT GIỜ TỔNG LỰC",
-                    $"Hết 30 phút Tấn công tổng lực! Phe Đỏ thắng điểm ({redScore}đ vs {blueScore}đ).",
+                    "HẾT 30 PHÚT VÁN ĐẤU",
+                    $"Hết 30 phút thi đấu! Phe Đỏ thắng điểm quân ({redScore}đ vs {blueScore}đ).",
                     $"Điểm lực lượng: Đỏ {redScore}đ - Xanh {blueScore}đ");
             }
             else if (blueScore > redScore)
@@ -810,8 +892,8 @@ public partial class GamePlayForm : BaseForm
                 EndOfflineGame(
                     MatchOutcome.Defeat,
                     MatchEndReason.TimeExpired,
-                    "HẾT GIỜ TỔNG LỰC",
-                    $"Hết 30 phút Tấn công tổng lực! Phe Xanh thắng điểm ({blueScore}đ vs {redScore}đ).",
+                    "HẾT 30 PHÚT VÁN ĐẤU",
+                    $"Hết 30 phút thi đấu! Phe Xanh thắng điểm quân ({blueScore}đ vs {redScore}đ).",
                     $"Điểm lực lượng: Đỏ {redScore}đ - Xanh {blueScore}đ");
             }
             else
@@ -819,35 +901,31 @@ public partial class GamePlayForm : BaseForm
                 EndOfflineGame(
                     MatchOutcome.Draw,
                     MatchEndReason.TimeExpired,
-                    "HẾT GIỜ TỔNG LỰC",
-                    $"Hết 30 phút Tấn công tổng lực! Hai bên hòa điểm ({redScore}đ - {blueScore}đ).",
+                    "HẾT 30 PHÚT VÁN ĐẤU",
+                    $"Hết 30 phút thi đấu! Hai bên hòa điểm quân ({redScore}đ - {blueScore}đ).",
                     $"Điểm lực lượng: Đỏ {redScore}đ - Xanh {blueScore}đ");
             }
             return;
         }
 
-        // 2. Đếm ngược thời gian mỗi lượt
-        if (currentTurnSeconds > 0)
+        // Hết 18 phút của bên đang đi: bên đó thua
+        if (board.CurrentTurn == "red" && redRemainingSeconds <= 0)
         {
-            currentTurnSeconds--;
+            EndOfflineGame(
+                MatchOutcome.Defeat,
+                MatchEndReason.TimeExpired,
+                "HẾT GIỜ ĐI QUÂN",
+                "Phe Đỏ đã hết 18 phút suy nghĩ! Phe Xanh thắng.",
+                "Phe Đỏ hết thời gian cá nhân.");
         }
-        UpdateTimerLabels();
-
-        // Khi đấu Online: Server là bên quyết định hết giờ qua sự kiện 'turn_timeout'
-        if (!_isOnline && currentTurnSeconds <= 0)
+        else if (board.CurrentTurn == "blue" && blueRemainingSeconds <= 0)
         {
-            currentTurnSeconds = _turnDurationSeconds;
-            if (board.IsInDeployment)
-            {
-                board.EndDeployment();
-            }
-            else
-            {
-                board.CurrentTurn = board.CurrentTurn == "red" ? "blue" : "red";
-            }
-            UpdateTurnDisplay();
-            AddChatLine("[Hệ thống] Hết thời gian lượt đi!");
-            TriggerBotIfNeeded();
+            EndOfflineGame(
+                MatchOutcome.Victory,
+                MatchEndReason.TimeExpired,
+                "HẾT GIỜ ĐI QUÂN",
+                "Phe Xanh đã hết 18 phút suy nghĩ! Phe Đỏ thắng.",
+                "Phe Xanh hết thời gian cá nhân.");
         }
     }
 
@@ -1000,10 +1078,6 @@ public partial class GamePlayForm : BaseForm
         lstMoveLog.Items.Add(log);
         lstMoveLog.TopIndex = lstMoveLog.Items.Count - 1;
 
-        if (!board.IsInDeployment)
-        {
-            currentTurnSeconds = _turnDurationSeconds;
-        }
         UpdateTimerLabels();
         UpdateTurnDisplay();
         UpdateScores();
@@ -1192,11 +1266,28 @@ public partial class GamePlayForm : BaseForm
         txtChat.Clear();
     }
 
-    private void btnDraw_Click(object? sender, EventArgs e)
+    private async void btnDraw_Click(object? sender, EventArgs e)
     {
         if (_isOnline)
         {
-            ShowInfo("Máy chủ hiện chưa hỗ trợ tính năng xin hoà trong trận Online.");
+            if (_matchFinished || _drawOfferPending) return;
+            if (Confirm("Bạn có muốn gửi lời đề nghị HÒA tới đối thủ?", "Xin hòa"))
+            {
+                _drawOfferPending = true;
+                btnDraw.Enabled = false;
+                btnDraw.Text = "Đang xin hòa...";
+                try
+                {
+                    await RealtimeService.Instance.OfferDrawAsync();
+                }
+                catch (Exception ex)
+                {
+                    _drawOfferPending = false;
+                    btnDraw.Enabled = true;
+                    btnDraw.Text = "Xin hoà";
+                    AddChatLine($"[Hệ thống] Không gửi được lời xin hòa: {ex.Message}");
+                }
+            }
             return;
         }
 
