@@ -1462,9 +1462,90 @@ public partial class LobbyForm : BaseForm
 
         var sfLeft = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center };
         g.DrawString(username, nameFont, whiteBrush, new RectangleF(122, 26, r.Width - 134, 34), sfLeft);
-        g.DrawString("Khu vực: VN • LAN", metaFont, metaBrush, new RectangleF(122, 62, r.Width - 134, 22), sfLeft);
+
+        using var sfMeasure = new StringFormat(StringFormat.GenericTypographic)
+        {
+            Alignment = StringAlignment.Near,
+            LineAlignment = StringAlignment.Center,
+            FormatFlags = StringFormatFlags.MeasureTrailingSpaces | StringFormatFlags.NoWrap
+        };
+        const string regionPrefix = "Khu vực: VN";
+        float prefixW = g.MeasureString(regionPrefix, metaFont, 300, sfMeasure).Width;
+        g.DrawString(regionPrefix, metaFont, metaBrush, new RectangleF(122, 62, prefixW + 10f, 22), sfMeasure);
+
+        float flagX = 122f + prefixW + 6f;
+        DrawVietnamFlag(g, new RectangleF(flagX, 67f, 18f, 12f));
+
+        string modeText = $"• {GetConnectionModeLabel()}";
+        float modeX = flagX + 24f;
+        g.DrawString(modeText, metaFont, metaBrush, new RectangleF(modeX, 62, MathF.Max(40f, r.Width - modeX - 12f), 22), sfMeasure);
+
         g.DrawString($"Số trận: {total}  •  Tỉ lệ thắng: {winRate}%", metaFont, metaBrush, new RectangleF(122, 86, r.Width - 134, 22), sfLeft);
         g.DrawString("Nhấn để xem hồ sơ chi tiết ›", linkFont, linkBrush, new RectangleF(20, r.Height - 36, r.Width - 40, 24), sfLeft);
+    }
+
+    private static string GetConnectionModeLabel()
+    {
+        try
+        {
+            string host = ServerConfig.BaseUri.Host;
+            if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+                host.EndsWith(".local", StringComparison.OrdinalIgnoreCase))
+            {
+                return "LAN";
+            }
+
+            if (System.Net.IPAddress.TryParse(host, out var ip))
+            {
+                if (System.Net.IPAddress.IsLoopback(ip)) return "LAN";
+                byte[] b = ip.GetAddressBytes();
+                if (b.Length == 4)
+                {
+                    if (b[0] == 10 ||
+                        (b[0] == 172 && b[1] >= 16 && b[1] <= 31) ||
+                        (b[0] == 192 && b[1] == 168) ||
+                        (b[0] == 169 && b[1] == 254))
+                    {
+                        return "LAN";
+                    }
+                }
+            }
+        }
+        catch { }
+
+        return "Online";
+    }
+
+    private static void DrawVietnamFlag(Graphics g, RectangleF rect)
+    {
+        var saved = g.Save();
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+
+        using (var redBrush = new SolidBrush(Color.FromArgb(218, 37, 29)))
+        using (var borderPen = new Pen(Color.FromArgb(160, 255, 255, 255), 0.8f))
+        {
+            g.FillRectangle(redBrush, rect);
+            g.DrawRectangle(borderPen, rect.X, rect.Y, rect.Width, rect.Height);
+        }
+
+        float cx = rect.X + rect.Width * 0.5f;
+        float cy = rect.Y + rect.Height * 0.5f;
+        float outerR = rect.Height * 0.36f;
+        float innerR = outerR * 0.382f;
+        var pts = new PointF[10];
+        for (int i = 0; i < 10; i++)
+        {
+            float angle = (-90f + i * 36f) * (MathF.PI / 180f);
+            float rad = (i % 2 == 0) ? outerR : innerR;
+            pts[i] = new PointF(cx + MathF.Cos(angle) * rad, cy + MathF.Sin(angle) * rad);
+        }
+
+        using (var starBrush = new SolidBrush(Color.FromArgb(255, 255, 0)))
+        {
+            g.FillPolygon(starBrush, pts);
+        }
+
+        g.Restore(saved);
     }
 
     private static void DrawMatchHistoryCard(Graphics g, RectangleF r, Hud3DWidget w)
