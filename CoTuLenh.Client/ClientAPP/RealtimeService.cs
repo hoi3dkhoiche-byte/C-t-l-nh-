@@ -430,6 +430,7 @@ public sealed class RealtimeService
     // Sự kiện Chat trong phòng / trong trận
     public event Action<ChatMessageModel>? OnChatMessage;
     public event Action<string>? OnChatRejected;
+    public event Action<PaymentSuccessEvent>? OnPaymentSuccess;  
     public event Action<string>? OnRoomNotice;
 
     // Sự kiện Phòng chờ (RoomForm) & Ghép nhanh
@@ -673,7 +674,17 @@ public sealed class RealtimeService
             });
             return Task.CompletedTask;
         });
-
+                // --- PAYMENT EVENTS ---
+        socket.On("payment_success", ctx =>
+        {
+            if (!ReferenceEquals(_socket, socket)) return Task.CompletedTask;   
+            var ev = TryGetPayload<PaymentSuccessEvent>(ctx);                    
+            if (ev != null)
+            {
+                OnPaymentSuccess?.Invoke(ev); 
+            }
+            return Task.CompletedTask;
+        });
         // --- ROOM & GAMEPLAY EVENTS ---
         socket.On("error", ctx =>
         {

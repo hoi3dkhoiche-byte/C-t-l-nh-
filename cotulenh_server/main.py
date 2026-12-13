@@ -755,29 +755,6 @@ LOOTBOX_CATALOG = {
 
 DUPLICATE_SKIN_TOKENS = {"Rare": 40, "Epic": 90, "Legendary": 180}
 
-
-@app.post("/api/payment/deposit")
-@jwt_required()
-def deposit_coins():
-    user_id = int(get_jwt_identity())
-    user = db.session.get(User, user_id)
-    if user is None:
-        return jsonify({"error": "Không tìm thấy người dùng"}), 404
-
-    data = request.get_json(silent=True) or {}
-    try:
-        amount = int(data.get("amount", 0))
-    except (TypeError, ValueError):
-        return jsonify({"error": "Số Xu nạp không hợp lệ"}), 400
-
-    if amount <= 0 or amount > 10_000_000:
-        return jsonify({"error": "Số Xu nạp phải từ 1 đến 10,000,000"}), 400
-
-    user.coins = (user.coins or 0) + amount
-    db.session.commit()
-    return jsonify({"success": True, "coins": user.coins}), 200
-
-
 # =============================================================================
 # NẠP XU QUA SEPAY
 # =============================================================================

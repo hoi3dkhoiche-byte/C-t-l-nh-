@@ -4,17 +4,37 @@ namespace ClientAPP;
 
 public partial class DepositForm : BaseForm
 {
+    private readonly PictureBox picQr = new();      
+    private PaymentOrderModel? _pendingOrder;       
+
     public DepositForm()
     {
         InitializeComponent();
+        SetupQrBox();
         this.Load += DepositForm_Load;
+        this.FormClosed += DepositForm_FormClosed;
+    }
+
+    private void SetupQrBox()
+    {
+        grpMethods.Visible = false;                 
+        picQr.Location = grpMethods.Location;       
+        picQr.Size = grpMethods.Size;
+        picQr.SizeMode = PictureBoxSizeMode.Zoom;  
+        picQr.BorderStyle = BorderStyle.FixedSingle;
+        Controls.Add(picQr);
     }
 
     private void DepositForm_Load(object? sender, EventArgs e)
     {
         UpdateBalanceDisplay();
-        lstDepositHistory.Items.Add($"[{DateTime.Now.AddDays(-1):dd/MM HH:mm}] Nạp +50,000 Xu qua Momo - Thành công");
-        lstDepositHistory.Items.Add($"[{DateTime.Now.AddDays(-3):dd/MM HH:mm}] Nạp +100,000 Xu qua QR Ngân hàng - Thành công");
+        RealtimeService.Instance.OnPaymentSuccess += Realtime_OnPaymentSuccess;   
+        _ = RealtimeService.Instance.ConnectAsync();  
+    }
+
+    private void DepositForm_FormClosed(object? sender, FormClosedEventArgs e)
+    {
+        RealtimeService.Instance.OnPaymentSuccess -= Realtime_OnPaymentSuccess;   
     }
 
     private void UpdateBalanceDisplay()
@@ -26,30 +46,46 @@ public partial class DepositForm : BaseForm
 
     private async void btnConfirm_Click(object? sender, EventArgs e)
     {
-        int amount = 100000;
-        if (rad20k.Checked) amount = 20000;
-        else if (rad50k.Checked) amount = 50000;
-        else if (rad100k.Checked) amount = 110000;
-        else if (rad200k.Checked) amount = 230000;
-        else if (rad500k.Checked) amount = 600000;
-
-        string method = "QR Ngân hàng";
-        if (radMomo.Checked) method = "MoMo";
-        else if (radATM.Checked) method = "Thẻ ATM";
+        string packageId = "pkg_100k";                
+        if (rad20k.Checked) packageId = "pkg_20k";
+        else if (rad50k.Checked) packageId = "pkg_50k";
+        else if (rad100k.Checked) packageId = "pkg_100k";
+        else if (rad200k.Checked) packageId = "pkg_200k";
+        else if (rad500k.Checked) packageId = "pkg_500k";
 
         ShowLoading(true);
-        bool success = await GameApiService.Instance.DepositCoinsAsync(amount, method);
+        btnConfirm.Enabled = false;                 
+        var order = await GameApiService.Instance.CreatePaymentAsync(packageId);
+        btnConfirm.Enabled = true;
         ShowLoading(false);
 
-        if (success)
+        if (order == null)
         {
+            ShowError(GameApiService.Instance.LastError ?? "Không tạo được đơn nạp, vui lòng thử lại!");
+            return;
+        }
+
+        _pendingOrder = order;
+        picQr.LoadAsync(order.QrUrl);                 
+        var expiresLocal = order.ExpiresAt.ToLocalTime();  
+        lstDepositHistory.Items.Insert(0,
+            $"[{DateTime.Now:dd/MM HH:mm}] Chờ thanh toán {order.Amount:N0}đ -> +{order.Coins:N0} Xu | {order.Bank} {order.Account} | ND: {order.Content} | hết hạn {expiresLocal:HH:mm}");
+    }
+
+    private void Realtime_OnPaymentSuccess(PaymentSuccessEvent ev)
+    {
+        if (this.IsDisposed || !this.IsHandleCreated) return;   
+        BeginInvoke(() =>                             
+        {
+            SessionService.Instance.UpdateCoins(ev.Coins);      
             UpdateBalanceDisplay();
-            lstDepositHistory.Items.Insert(0, $"[{DateTime.Now:dd/MM HH:mm}] Nạp +{amount:N0} Xu qua {method} - Thành công");
-            ShowSuccess($"Nạp thành công {amount:N0} Xu vào tài khoản!");
-        }
-        else
-        {
-            ShowError("Nạp tiền không thành công, vui lòng thử lại!");
-        }
+            if (_pendingOrder != null && _pendingOrder.Code == ev.Code)
+            {
+                _pendingOrder = null;
+                picQr.Image = null;                
+            }
+            lstDepositHistory.Items.Insert(0, $"[{DateTime.Now:dd/MM HH:mm}] Nạp +{ev.CoinsAdded:N0} Xu ({ev.Code}) - Thành công");
+            ShowSuccess($"Đã nhận thanh toán! +{ev.CoinsAdded:N0} Xu");
+        });
     }
 }

@@ -311,39 +311,30 @@ public class GameApiService
         }
     }
 
-    public async Task<bool> DepositCoinsAsync(int amount, string method)
+    public async Task<PaymentOrderModel?> CreatePaymentAsync(string packageId)
     {
         LastError = null;
         try
         {
-            var payload = new { amount, method };
+            var payload = new { package_id = packageId };      
             var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
-            using var req = CreateRequest(HttpMethod.Post, "payment/deposit", content);
+            using var req = CreateRequest(HttpMethod.Post, "payment/create", content);   
             using var res = await _client.SendAsync(req);
             var body = await res.Content.ReadAsStringAsync();
 
-            if (res.IsSuccessStatusCode)
+            if (!res.IsSuccessStatusCode)
             {
-                using var doc = JsonDocument.Parse(body);
-                if (doc.RootElement.TryGetProperty("coins", out var coinsElem))
-                {
-                    SessionService.Instance.UpdateCoins(coinsElem.GetInt32());
-                }
-                else
-                {
-                    SessionService.Instance.AddCoins(amount);
-                }
-                return true;
+                LastError = ExtractApiError(body, $"Tạo đơn nạp thất bại (HTTP {(int)res.StatusCode}).");
+                return null;
             }
 
-            LastError = ExtractApiError(body, $"Nạp Xu thất bại (HTTP {(int)res.StatusCode}).");
+            return JsonSerializer.Deserialize<PaymentOrderModel>(body, jsonOptions);   // JSON -> object
         }
         catch (Exception ex)
         {
             LastError = $"Không kết nối được máy chủ: {ex.Message}";
+            return null;
         }
-
-        return false;
     }
 
     public async Task<LootboxReward?> OpenLootboxAsync(string boxId)
