@@ -214,8 +214,7 @@ public partial class RoomListForm : BaseForm
         {
             RoomCode = code,
             HostUsername = "Chủ phòng",
-            BetAmount = 1000,
-            IsOfflinePractice = false
+            BetAmount = 1000
         };
         SelectRoomAndClose(room);
     }

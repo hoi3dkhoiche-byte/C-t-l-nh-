@@ -1614,8 +1614,7 @@ public partial class LobbyForm : BaseForm
                 HostUsername = ev.HostUsername,
                 GuestUsername = ev.GuestUsername,
                 BetAmount = ev.BetAmount,
-                Status = "waiting",
-                IsOfflinePractice = false
+                Status = "waiting"
             };
             JoinRoom(room);
         });
@@ -1677,20 +1676,14 @@ public partial class LobbyForm : BaseForm
             SetQuickJoinQueueState(false);
             _ = RealtimeService.Instance.CancelQuickMatchAsync();
         }
-        var me = SessionService.Instance.CurrentUser;
-        if (me != null)
-        {
-            RankProgressionTracker.OnMatchStarted(RankSystem.Resolve(me.EloRating, _currentEliteRank));
-        }
         var practiceRoom = new RoomModel
         {
             RoomCode = "OFFLINE",
             HostUsername = SessionService.Instance.CurrentUser?.Username ?? "Tôi",
             GuestUsername = "Thiếu Tá Quân Khu (Bot)",
-            BetAmount = 0,
-            IsOfflinePractice = true
+            BetAmount = 0
         };
-        var gameForm = new GamePlayForm(practiceRoom);
+        var gameForm = new GamePlayForm(practiceRoom, isOnline: false);
         LockForBattle(gameForm);
         gameForm.Show();
     }

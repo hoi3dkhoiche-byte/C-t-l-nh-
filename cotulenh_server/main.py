@@ -931,51 +931,49 @@ def finish_match():
         return jsonify({"error": "User not found"}), 404
 
     data = request.get_json(silent=True) or {}
-    room_code = data.get("room_code", "SOLO")
+    room_code = data.get("room_code", "PVP")
     result = data.get("result", "red_win")  # 'red_win', 'blue_win', 'draw'
     bet_amount = max(0, int(data.get("bet_amount", 0)))
     opponent_id = data.get("opponent_id")
 
-    # Xác định đối thủ (nếu là trận đấu với bot/người chơi khác)
-    opponent = None
-    if opponent_id and isinstance(opponent_id, int):
-        opponent = db.session.get(User, opponent_id)
+    # Chỉ ghi nhận trận đấu giữa 2 người chơi thật
+    if not isinstance(opponent_id, int) or isinstance(opponent_id, bool) or opponent_id == current_user_id:
+        return jsonify({"error": "Chỉ ghi nhận kết quả các trận đấu giữa 2 người chơi"}), 400
+
+    opponent = db.session.get(User, opponent_id)
+    if not opponent:
+        return jsonify({"error": "Chỉ ghi nhận kết quả các trận đấu giữa 2 người chơi"}), 400
 
     red_elo = user.elo_rating or 1200
-    blue_elo = opponent.elo_rating if opponent else 1200
+    blue_elo = opponent.elo_rating or 1200
 
     delta_red, delta_blue = calculate_elo(red_elo, blue_elo, result)
 
     # Đảm bảo ELO tối thiểu không âm
     user.elo_rating = max(100, red_elo + delta_red)
+    opponent.elo_rating = max(100, blue_elo + delta_blue)
 
     if result == "red_win":
         user.wins = (user.wins or 0) + 1
         user.coins = (user.coins or 0) + bet_amount
+        opponent.losses = (opponent.losses or 0) + 1
+        opponent.coins = max(0, (opponent.coins or 0) - bet_amount)
         winner_id = user.id
     elif result == "blue_win":
         user.losses = (user.losses or 0) + 1
         user.coins = max(0, (user.coins or 0) - bet_amount)
-        winner_id = opponent.id if opponent else None
+        opponent.wins = (opponent.wins or 0) + 1
+        opponent.coins = (opponent.coins or 0) + bet_amount
+        winner_id = opponent.id
     else:
         user.draws = (user.draws or 0) + 1
+        opponent.draws = (opponent.draws or 0) + 1
         winner_id = None
-
-    if opponent:
-        opponent.elo_rating = max(100, blue_elo + delta_blue)
-        if result == "blue_win":
-            opponent.wins = (opponent.wins or 0) + 1
-            opponent.coins = (opponent.coins or 0) + bet_amount
-        elif result == "red_win":
-            opponent.losses = (opponent.losses or 0) + 1
-            opponent.coins = max(0, (opponent.coins or 0) - bet_amount)
-        else:
-            opponent.draws = (opponent.draws or 0) + 1
 
     match = Match(
         room_code=room_code,
         red_player_id=user.id,
-        blue_player_id=opponent.id if opponent else user.id,
+        blue_player_id=opponent.id,
         winner_id=winner_id,
         result=result,
         red_elo_change=delta_red,
@@ -1016,16 +1014,40 @@ def finish_match():
 def get_match_history():
     """Lấy danh sách các trận đấu gần nhất của người dùng"""
     user_id = int(get_jwt_identity())
-    matches = Match.query.filter(
-        (Match.red_player_id == user_id) | (Match.blue_player_id == user_id)
-    ).order_by(Match.created_at.desc()).limit(20).all()
+    me = db.session.get(User, user_id)
+    if not me:
+        return jsonify({"error": "User not found"}), 404
+
+    matches = (
+        Match.query.filter(
+            ((Match.red_player_id == user_id) | (Match.blue_player_id == user_id))
+            & (Match.red_player_id != Match.blue_player_id)
+        )
+        .order_by(Match.created_at.desc(), Match.id.desc())
+        .limit(200)
+        .all()
+    )
+
+    elite_users = (
+        User.query.filter(User.elo_rating >= 1451)
+        .order_by(User.elo_rating.desc(), User.id.asc())
+        .limit(10)
+        .all()
+    )
+    elite_rank_map = {u.id: idx for idx, u in enumerate(elite_users, start=1)}
+
+    my_elo = me.elo_rating or 1200
+    my_avatar_id = me.avatar_id or "default"
+    my_avatar_url = avatar_url(me)
+    my_elite_rank = elite_rank_map.get(me.id)
 
     history = []
     for m in matches:
         is_red = (m.red_player_id == user_id)
         opponent_id = m.blue_player_id if is_red else m.red_player_id
-        opponent = db.session.get(User, opponent_id) if opponent_id != user_id else None
-        opp_name = opponent.username if opponent else "Thiếu Tá Quân Khu (Bot)"
+        opponent = db.session.get(User, opponent_id)
+        if opponent is None:
+            continue
 
         if m.result == "draw":
             outcome = "Hòa"
@@ -1036,16 +1058,29 @@ def get_match_history():
 
         elo_delta = m.red_elo_change if is_red else m.blue_elo_change
         coin_delta = m.coin_bet if outcome == "Thắng" else (-m.coin_bet if outcome == "Thua" else 0)
+        played_at_dt = m.created_at
+        if played_at_dt.tzinfo is None:
+            played_at_dt = played_at_dt.replace(tzinfo=timezone.utc)
 
         history.append({
             "id": m.id,
-            "room_code": m.room_code or "CTL-SOLO",
-            "opponent_name": opp_name,
+            "room_code": m.room_code or "",
+            "opponent_name": opponent.username,
             "side": "red" if is_red else "blue",
             "result": outcome,
             "elo_change": elo_delta,
             "coin_change": coin_delta,
-            "played_at": m.created_at.isoformat(),
+            "played_at": played_at_dt.isoformat(),
+            "opponent_id": opponent.id,
+            "opponent_elo": opponent.elo_rating or 1200,
+            "opponent_avatar_id": opponent.avatar_id or "default",
+            "opponent_avatar_url": avatar_url(opponent),
+            "opponent_elite_rank": elite_rank_map.get(opponent.id),
+            "my_username": me.username,
+            "my_elo": my_elo,
+            "my_avatar_id": my_avatar_id,
+            "my_avatar_url": my_avatar_url,
+            "my_elite_rank": my_elite_rank,
         })
 
     return jsonify(history), 200

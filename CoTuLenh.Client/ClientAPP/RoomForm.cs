@@ -27,22 +27,6 @@ public partial class RoomForm : BaseForm
         lblRoomTitle.Text = $"PHÒNG CHỜ: {_room.RoomCode}";
         lblBetInfo.Text = $"Mức cược: {_room.BetAmount:N0} Xu";
 
-        // Chế độ luyện tập Offline (nếu mở từ phòng Offline)
-        if (_room.IsOfflinePractice)
-        {
-            lblHostName.Text = SessionService.Instance.CurrentUser?.Username ?? "Tôi";
-            lblHostStatus.Text = "Trạng thái: ĐÃ SẴN SÀNG";
-            lblHostStatus.ForeColor = BattlefieldTheme.TextSuccess;
-
-            lblGuestName.Text = "Thiếu Tá Quân Khu (Bot)";
-            lblGuestName.Font = new Font("Segoe UI", 12F, FontStyle.Bold);
-            lblGuestName.ForeColor = BattlefieldTheme.TextPrimary;
-            lblGuestStatus.Text = "Trạng thái: ĐÃ SẴN SÀNG";
-            lblGuestStatus.ForeColor = BattlefieldTheme.TextSuccess;
-            btnAction.Text = "Bắt đầu trận đấu";
-            return;
-        }
-
         // Chế độ đấu LAN / Online qua Socket.IO
         lblHostName.Text = _room.HostUsername;
         lblGuestName.Text = "Đang chờ đối thủ vào phòng...";
@@ -445,15 +429,6 @@ public partial class RoomForm : BaseForm
 
     private async void btnAction_Click(object? sender, EventArgs e)
     {
-        if (_room.IsOfflinePractice)
-        {
-            var gameForm = new GamePlayForm(_room);
-            gameForm.Show();
-            this.FormClosed -= RoomForm_FormClosed;
-            this.Close();
-            return;
-        }
-
         if (_hasSentReady) return;
         btnAction.Enabled = false;
         await RealtimeService.Instance.SetPlayerReadyAsync();
@@ -463,15 +438,6 @@ public partial class RoomForm : BaseForm
     {
         string msg = txtChatInput.Text.Trim();
         if (string.IsNullOrEmpty(msg)) return;
-
-        if (_room.IsOfflinePractice)
-        {
-            var user = SessionService.Instance.CurrentUser?.Username ?? "Tôi";
-            AddChatLine($"[{user}]: {msg}");
-            txtChatInput.Clear();
-            txtChatInput.Focus();
-            return;
-        }
 
         bool sent = await RealtimeService.Instance.SendChatAsync(msg);
         if (!sent)
@@ -488,7 +454,7 @@ public partial class RoomForm : BaseForm
         if (Confirm("Bạn có muốn rời khỏi phòng chờ này?"))
         {
             SfxService.PlayMatchQuitOrDeny();
-            ReturnToLobby(sendLeaveEvent: !_room.IsOfflinePractice);
+            ReturnToLobby(sendLeaveEvent: true);
         }
     }
 
@@ -514,10 +480,7 @@ public partial class RoomForm : BaseForm
         _leavingHandled = true;
 
         UnsubscribeRealtimeEvents();
-        if (!_room.IsOfflinePractice)
-        {
-            await RealtimeService.Instance.LeaveRoomAsync(_room.RoomCode);
-        }
+        await RealtimeService.Instance.LeaveRoomAsync(_room.RoomCode);
         LobbyForm.ShowOrActivate();
     }
 }

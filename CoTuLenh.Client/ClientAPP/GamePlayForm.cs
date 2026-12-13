@@ -87,7 +87,7 @@ public partial class GamePlayForm : BaseForm
         SfxService.PlayBattleStart();
         LobbyForm.ActiveInstance?.LockForBattle(this);
         var me = SessionService.Instance.CurrentUser;
-        if (me != null && !RankProgressionTracker.HasPending)
+        if (_isOnline && me != null && !RankProgressionTracker.HasPending)
         {
             RankProgressionTracker.OnMatchStarted(RankSystem.Resolve(me.EloRating));
         }

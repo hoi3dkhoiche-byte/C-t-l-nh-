@@ -33,7 +33,7 @@ public static class BattlefieldTheme
 
     public static void Apply(Form form)
     {
-        if (form is LobbyForm || form is SettingsForm) return;
+        if (form is LobbyForm || form is SettingsForm || form is HistoryForm) return;
 
         form.BackColor = BgDark;
         form.ForeColor = TextPrimary;

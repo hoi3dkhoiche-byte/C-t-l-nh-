@@ -30,8 +30,6 @@ public class RoomModel
     [JsonPropertyName("bet_amount")]
     public int BetAmount { get; set; } = 1000;
 
-    public bool IsOfflinePractice { get; set; } = false;
-
     [JsonPropertyName("created_at")]
     public DateTime CreatedAt { get; set; } = DateTime.Now;
 

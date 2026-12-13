@@ -60,6 +60,7 @@ CoTuLenh.Client/ClientAPP/remember.json
 .agents/
 .rollback/
 .report/
+.check/
 
 # Local Word documents
 *.docx
