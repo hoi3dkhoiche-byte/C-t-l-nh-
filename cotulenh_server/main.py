@@ -7,6 +7,7 @@ import ssl
 import string
 import threading
 import time
+from urllib.parse import urlencode, quote  
 from datetime import datetime, timedelta, timezone
 
 import certifi
@@ -22,7 +23,7 @@ from flask_jwt_extended import JWTManager, create_access_token, jwt_required, ge
 
 
 from flask_bcrypt import Bcrypt
-from models import db, User, Room, Match
+from models import db, User, Room, Match, PaymentOrder
 from dataclasses import asdict
 import game_engine
 from pwdrs_routes import reset_bp 
@@ -776,6 +777,73 @@ def deposit_coins():
     db.session.commit()
     return jsonify({"success": True, "coins": user.coins}), 200
 
+
+# =============================================================================
+# NẠP XU QUA SEPAY
+# =============================================================================
+
+SEPAY_BANK = os.getenv("SEPAY_BANK", "")         
+SEPAY_ACCOUNT = os.getenv("SEPAY_ACCOUNT", "")
+PAYMENT_EXPIRE_MINUTES = 15                     
+
+PAYMENT_PACKAGES = {                            
+    "pkg_20k": {"amount": 20_000, "coins": 20_000},
+    "pkg_50k": {"amount": 50_000, "coins": 50_000},
+    "pkg_100k": {"amount": 100_000, "coins": 110_000},  
+    "pkg_200k": {"amount": 200_000, "coins": 230_000},
+    "pkg_500k": {"amount": 500_000, "coins": 600_000},
+}
+
+PAYMENT_CODE_CHARS = string.ascii_uppercase + string.digits   
+
+
+def generate_payment_code():
+    while True:                                  
+        code = "CTL" + "".join(secrets.choice(PAYMENT_CODE_CHARS) for _ in range(8))   
+        if PaymentOrder.query.filter_by(code=code).first() is None:
+            return code
+
+@app.post("/api/payment/create")
+@jwt_required()                                   
+def create_payment():
+    if not SEPAY_BANK or not SEPAY_ACCOUNT:      
+        return jsonify({"error": "Server chưa cấu hình tài khoản nhận tiền"}), 503
+
+    user_id = int(get_jwt_identity())            
+    data = request.get_json(silent=True) or {}
+    package = PAYMENT_PACKAGES.get(data.get("package_id"))   
+    if package is None:
+        return jsonify({"error": "Gói nạp không hợp lệ"}), 400
+
+    code = generate_payment_code()
+    order = PaymentOrder(
+        code=code,
+        user_id=user_id,
+        amount=package["amount"],                 
+        coins=package["coins"],
+        expires_at=utc_now() + timedelta(minutes=PAYMENT_EXPIRE_MINUTES),   
+    )
+    db.session.add(order)
+    db.session.commit()                          
+
+    transfer_content = f"SEVQR {code}"            
+    qr_url = "https://qr.sepay.vn/img?" + urlencode({
+        "acc": SEPAY_ACCOUNT,
+        "bank": SEPAY_BANK,
+        "amount": order.amount,
+        "des": transfer_content,                  
+    }, quote_via=quote)
+
+    return jsonify({                             
+        "code": code,
+        "amount": order.amount,
+        "coins": order.coins,
+        "bank": SEPAY_BANK,
+        "account": SEPAY_ACCOUNT,
+        "content": transfer_content,
+        "qr_url": qr_url,
+        "expires_at": order.expires_at.isoformat() + "Z",   
+    }), 201                                       
 
 @app.post("/api/shop/open-lootbox")
 @jwt_required()
