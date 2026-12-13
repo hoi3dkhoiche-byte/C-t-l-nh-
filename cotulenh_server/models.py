@@ -94,4 +94,34 @@ class Match(db.Model):
         server_default=db.func.current_timestamp(),
     )
 
+class PaymentOrder(db.Model):
+    __tablename__ = "payment_orders"   
 
+    id = db.Column(db.Integer, primary_key=True)
+    code = db.Column(db.String(20), unique=True, nullable=False)   
+    user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True) 
+    amount = db.Column(db.Integer, nullable=False)   
+    coins = db.Column(db.Integer, nullable=False)    
+    status = db.Column(db.String(20), nullable=False, default="pending", server_default="pending") 
+    expires_at = db.Column(db.DateTime, nullable=False) 
+    paid_at = db.Column(db.DateTime, nullable=True)      
+    created_at = db.Column(
+        db.DateTime,
+        nullable=False,
+        server_default=db.func.current_timestamp(),
+    )
+
+
+class SepayTransaction(db.Model):
+    __tablename__ = "sepay_transactions"   
+
+    sepay_id = db.Column(db.BigInteger, primary_key=True, autoincrement=False)  
+    order_code = db.Column(db.String(20), nullable=True, index=True)  
+    amount = db.Column(db.Integer, nullable=False)         
+    content = db.Column(db.String(255), nullable=True)    
+    reference_code = db.Column(db.String(50), nullable=True) 
+    received_at = db.Column(
+        db.DateTime,
+        nullable=False,
+        server_default=db.func.current_timestamp(),
+    )
