@@ -253,4 +253,46 @@ public static class AuthService
             return new ApiResponse { Success = false, Message = $"Lỗi kết nối: {ex.Message}" };
         }
     }
+
+        // 5. ĐỔI MẬT KHẨU (POST /api/auth/change-password) 
+    public static async Task<ApiResponse> ChangePasswordAsync(string oldPassword, string newPassword)
+    {
+        try
+        {
+            var payload = new { oldPassword, newPassword };                
+            var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+
+            using var request = new HttpRequestMessage(HttpMethod.Post, Endpoint("change-password"))   
+            {
+                Content = content
+            };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", SessionService.Instance.Token);   
+
+            HttpResponseMessage response = await client.SendAsync(request);   
+            string responseBody = await response.Content.ReadAsStringAsync();
+
+            if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)   // 401: token hết hạn (15 phút) hoặc chưa đăng nhập
+                return new ApiResponse { Success = false, Message = "Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại!" };
+
+            if (!string.IsNullOrWhiteSpace(responseBody))
+            {
+                var result = JsonSerializer.Deserialize<ApiResponse>(responseBody, jsonOptions);   
+                if (result != null && !string.IsNullOrWhiteSpace(result.Message)) return result;
+            }
+
+            return new ApiResponse
+            {
+                Success = response.IsSuccessStatusCode,
+                Message = response.IsSuccessStatusCode ? "Đổi mật khẩu thành công!" : "Đổi mật khẩu thất bại!"
+            };
+        }
+        catch (HttpRequestException)                                        
+        {
+            return new ApiResponse { Success = false, Message = $"Không thể kết nối đến máy chủ ({ServerConfig.BaseUrl})!" };
+        }
+        catch (Exception ex)
+        {
+            return new ApiResponse { Success = false, Message = $"Lỗi kết nối: {ex.Message}" };
+        }
+    }
 }

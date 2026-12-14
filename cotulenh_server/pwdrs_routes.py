@@ -3,11 +3,11 @@ import secrets
 from datetime import datetime, timedelta, timezone   
 
 from flask import Blueprint, jsonify, request
-from flask_bcrypt import generate_password_hash   
 
 from models import db, User, PasswordReset
 from mail_service import send_otp_email    
 from flask_bcrypt import generate_password_hash, check_password_hash
+from flask_jwt_extended import jwt_required, get_jwt_identity  
 
 OTP_TTL_MINUTES = 5
 MAX_OTP_ATTEMPTS = 5
@@ -64,7 +64,11 @@ def send_otp():
 def password_error(password): 
     if len(password) < 8: 
         return "Mật khẩu phải từ 8 ký tự trở lên"
-    if not re.search (r"[a-zA-z]", password): 
+    if len(password) > 64: 
+        return "Mật khẩu tối đa 64 ký tự"
+    if not password.isascii(): 
+        return "Mật khẩu không được chứa chữ có dấu"
+    if not re.search (r"[a-zA-Z]", password): 
         return "Mật khẩu phải có ít nhất 1 chữ cái"
     if not re.search(r"[0-9]",password): 
         return "Mật khẩu phải có ít nhất một chữ số"
@@ -118,3 +122,29 @@ def reset_password():
     db.session.commit()
 
     return jsonify({"success" : True, "message" : "Đổi mật khẩu thành công! Vui lòng đăng nhập lại"}), 200
+
+@reset_bp.post("/change-password")
+@jwt_required() 
+def change_password(): 
+    data = request.get_json(silent=True) or {}
+    old_password = str(data.get("oldPassword") or "")
+    new_password = str(data.get("newPassword") or "")
+    if not old_password or not new_password:
+        return jsonify({"success" : False, "message" : "Vui lòng nhập đầy đủ mật khẩu cũ và mới"}), 400
+
+    user = db.session.get(User, int(get_jwt_identity())) #Lay id tu token
+    if user is None: 
+        return jsonify({"success" : False, "message" : "Không tìm thấy tài khoản"}), 400
+
+    if not check_password_hash(user.password_hash, old_password): 
+        return jsonify({"success" : False, "message" : "Mật khẩu hiện tại không đúng"}), 400
+    if old_password == new_password: 
+        return jsonify({"success" : False, "message": "Mật khẩu mới phải khác mật khẩu cũ"}), 400
+
+    error = password_error(new_password) 
+    if error: 
+        return jsonify({"success" : False, "message" : error}), 400
+
+    user.password_hash = generate_password_hash(new_password).decode("utf-8")
+    db.session.commit()
+    return jsonify({"success" : True, "message" : "Đổi mật khẩu thành công"}), 200
