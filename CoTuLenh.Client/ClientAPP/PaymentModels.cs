@@ -41,3 +41,18 @@ public class PaymentSuccessEvent
     [JsonPropertyName("coins")]
     public int Coins { get; set; }                  
 }
+
+public class PaymentHistoryItem
+{
+    [JsonPropertyName("code")]
+    public string Code { get; set; } = "";
+
+    [JsonPropertyName("amount")]
+    public int Amount { get; set; }
+
+    [JsonPropertyName("coins")]
+    public int Coins { get; set; }
+
+    [JsonPropertyName("paid_at")]
+    public DateTime PaidAt { get; set; }
+}

@@ -337,6 +337,30 @@ public class GameApiService
         }
     }
 
+        public async Task<List<PaymentHistoryItem>?> GetPaymentHistoryAsync()
+    {
+        LastError = null;
+        try
+        {
+            using var req = CreateRequest(HttpMethod.Get, "payment/history");   
+            using var res = await _client.SendAsync(req);
+            var body = await res.Content.ReadAsStringAsync();
+
+            if (!res.IsSuccessStatusCode)
+            {
+                LastError = ExtractApiError(body, $"Tải lịch sử nạp thất bại (HTTP {(int)res.StatusCode}).");
+                return null;
+            }
+
+            return JsonSerializer.Deserialize<List<PaymentHistoryItem>>(body, jsonOptions);   
+        }
+        catch (Exception ex)
+        {
+            LastError = $"Không kết nối được máy chủ: {ex.Message}";
+            return null;
+        }
+    }
+
     public async Task<LootboxReward?> OpenLootboxAsync(string boxId)
     {
         LastError = null;
