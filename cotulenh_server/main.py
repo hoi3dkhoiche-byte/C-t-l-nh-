@@ -7,7 +7,9 @@ import ssl
 import string
 import threading
 import time
+from urllib.parse import urlencode, quote  
 from datetime import datetime, timedelta, timezone
+
 
 import certifi
 from dotenv import load_dotenv
@@ -17,12 +19,11 @@ from flask_migrate import Migrate
 from flask_socketio import SocketIO, join_room, leave_room, emit
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import URL, make_url
-from sqlalchemy.exc import ArgumentError, SQLAlchemyError
+from sqlalchemy.exc import ArgumentError, SQLAlchemyError, IntegrityError
 from flask_jwt_extended import JWTManager, create_access_token, jwt_required, get_jwt_identity, decode_token
 
-
 from flask_bcrypt import Bcrypt
-from models import db, User, Room, Match
+from models import db, User, Room, Match, PaymentOrder, SepayTransaction
 from dataclasses import asdict
 import game_engine
 from pwdrs_routes import reset_bp 
@@ -754,28 +755,138 @@ LOOTBOX_CATALOG = {
 
 DUPLICATE_SKIN_TOKENS = {"Rare": 40, "Epic": 90, "Legendary": 180}
 
+# =============================================================================
+# NẠP XU QUA SEPAY
+# =============================================================================
 
-@app.post("/api/payment/deposit")
+SEPAY_BANK = os.getenv("SEPAY_BANK", "")         
+SEPAY_ACCOUNT = os.getenv("SEPAY_ACCOUNT", "")
+PAYMENT_EXPIRE_MINUTES = 15                     
+
+PAYMENT_PACKAGES = {                            
+    "pkg_20k": {"amount": 20_000, "coins": 20_000},
+    "pkg_50k": {"amount": 50_000, "coins": 50_000},
+    "pkg_100k": {"amount": 100_000, "coins": 110_000},  
+    "pkg_200k": {"amount": 200_000, "coins": 230_000},
+    "pkg_500k": {"amount": 500_000, "coins": 600_000},
+}
+
+PAYMENT_CODE_CHARS = string.ascii_uppercase + string.digits   
+
+
+def generate_payment_code():
+    while True:                                  
+        code = "CTL" + "".join(secrets.choice(PAYMENT_CODE_CHARS) for _ in range(8))   
+        if PaymentOrder.query.filter_by(code=code).first() is None:
+            return code
+
+@app.post("/api/payment/create")
 @jwt_required()
-def deposit_coins():
+def create_payment():
+    if not SEPAY_BANK or not SEPAY_ACCOUNT:
+        return jsonify({"error": "Server chưa cấu hình tài khoản nhận tiền"}), 503
+
     user_id = int(get_jwt_identity())
-    user = db.session.get(User, user_id)
-    if user is None:
-        return jsonify({"error": "Không tìm thấy người dùng"}), 404
+    data = request.get_json(silent=True) or {}
+    package = PAYMENT_PACKAGES.get(data.get("package_id"))
+    if package is None:
+        return jsonify({"error": "Gói nạp không hợp lệ"}), 400
+
+    code = generate_payment_code()
+    order = PaymentOrder(
+        code=code,
+        user_id=user_id,
+        amount=package["amount"],
+        coins=package["coins"],
+        expires_at=utc_now() + timedelta(minutes=PAYMENT_EXPIRE_MINUTES),
+    )
+    db.session.add(order)
+    db.session.commit()
+
+    transfer_content = f"SEVQR {code}"
+    qr_url = "https://qr.sepay.vn/img?" + urlencode({
+        "acc": SEPAY_ACCOUNT,
+        "bank": SEPAY_BANK,
+        "amount": order.amount,
+        "des": transfer_content,
+    }, quote_via=quote)
+
+    return jsonify({
+        "code": code,
+        "amount": order.amount,
+        "coins": order.coins,
+        "bank": SEPAY_BANK,
+        "account": SEPAY_ACCOUNT,
+        "content": transfer_content,
+        "qr_url": qr_url,
+        "expires_at": order.expires_at.isoformat() + "Z",
+    }), 201
+
+SEPAY_WEBHOOK_KEY = os.getenv("SEPAY_WEBHOOK_KEY", "")
+def notify_payment_success(user_id, payload):
+    for sid, uid in list(connected_users.items()):
+        if uid == user_id:
+            socketio.emit("payment_success", payload, to=sid)
+
+@app.post("/api/payment/sepay-webhook")
+def sepay_webhook():
+    auth_header = request.headers.get("Authorization", "")
+    if not SEPAY_WEBHOOK_KEY or not secrets.compare_digest(auth_header, f"Apikey {SEPAY_WEBHOOK_KEY}"):
+        return jsonify({"success": False, "error": "Unauthorized"}), 401
 
     data = request.get_json(silent=True) or {}
+    if data.get("transferType") != "in":
+        return jsonify({"success": True}), 200
+
     try:
-        amount = int(data.get("amount", 0))
-    except (TypeError, ValueError):
-        return jsonify({"error": "Số Xu nạp không hợp lệ"}), 400
+        sepay_id = int(data["id"])
+        amount = int(data["transferAmount"])
+    except (KeyError, TypeError, ValueError):
+        return jsonify({"success": False, "error": "Payload không hợp lệ"}), 400
 
-    if amount <= 0 or amount > 10_000_000:
-        return jsonify({"error": "Số Xu nạp phải từ 1 đến 10,000,000"}), 400
+    code = (data.get("code") or "").strip().upper() or None
 
-    user.coins = (user.coins or 0) + amount
+    db.session.add(SepayTransaction(
+        sepay_id=sepay_id,
+        order_code=code,
+        amount=amount,
+        content=(data.get("content") or "")[:255],
+        reference_code=(data.get("referenceCode") or "")[:50],
+    ))
+    try:
+        db.session.flush()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({"success": True}), 200
+
+    order = None
+    if code:
+        order = PaymentOrder.query.filter_by(code=code).with_for_update().first()
+
+    paid = (
+        order is not None
+        and order.status == "pending"
+        and order.expires_at >= utc_now()
+        and amount >= order.amount
+    )
+    if paid:
+        order.status = "paid"
+        order.paid_at = utc_now()
+        User.query.filter_by(id=order.user_id).update({User.coins: User.coins + order.coins})
+    else:
+        app.logger.warning("SePay giao dịch %s không cộng Xu (code=%s, amount=%s)", sepay_id, code, amount)
+
     db.session.commit()
-    return jsonify({"success": True, "coins": user.coins}), 200
 
+    if paid:
+        user = db.session.get(User, order.user_id)
+        notify_payment_success(order.user_id, {
+            "code": order.code,
+            "coins_added": order.coins,
+            "coins": user.coins,
+        })
+
+    return jsonify({"success": True}), 200                                     
 
 @app.post("/api/shop/open-lootbox")
 @jwt_required()

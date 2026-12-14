@@ -179,6 +179,8 @@ partial class DepositForm
         lstDepositHistory.Size = new Size(604, 128);
 
         // Form
+        AutoScaleDimensions = new SizeF(96F, 96F);  
+        AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(652, 502);
         Controls.Add(lstDepositHistory);
         Controls.Add(lblHistoryTitle);
