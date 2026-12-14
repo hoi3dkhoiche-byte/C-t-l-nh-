@@ -886,7 +886,28 @@ def sepay_webhook():
             "coins": user.coins,
         })
 
-    return jsonify({"success": True}), 200                                     
+    return jsonify({"success": True}), 200       
+
+@app.get("/api/payment/history")
+@jwt_required()
+def payment_history():
+    user_id = int(get_jwt_identity())                 
+    orders = (
+        PaymentOrder.query
+        .filter_by(user_id=user_id, status="paid")     
+        .order_by(PaymentOrder.paid_at.desc())         
+        .limit(20)                                    
+        .all()
+    )
+    return jsonify([
+        {
+            "code": o.code,
+            "amount": o.amount,
+            "coins": o.coins,
+            "paid_at": o.paid_at.isoformat() + "Z",    
+        }
+        for o in orders
+    ]), 200                              
 
 @app.post("/api/shop/open-lootbox")
 @jwt_required()
