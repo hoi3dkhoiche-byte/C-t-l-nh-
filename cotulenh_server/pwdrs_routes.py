@@ -3,7 +3,6 @@ import secrets
 from datetime import datetime, timedelta, timezone   
 
 from flask import Blueprint, jsonify, request
-from flask_bcrypt import generate_password_hash   
 
 from models import db, User, PasswordReset
 from mail_service import send_otp_email    
@@ -127,7 +126,7 @@ def reset_password():
 @reset_bp.post("/change-password")
 @jwt_required() 
 def change_password(): 
-    data = request.get_json(slient=True) or {}
+    data = request.get_json(silent=True) or {}
     old_password = str(data.get("oldPassword") or "")
     new_password = str(data.get("newPassword") or "")
     if not old_password or not new_password:
@@ -135,9 +134,9 @@ def change_password():
 
     user = db.session.get(User, int(get_jwt_identity())) #Lay id tu token
     if user is None: 
-        return jsonify({"success" : False, "messaage" : "Không tìm thấy tài khoản"}), 400
+        return jsonify({"success" : False, "message" : "Không tìm thấy tài khoản"}), 400
 
-    if not check_password_hash(user.password_hash, oldpassword): 
+    if not check_password_hash(user.password_hash, old_password): 
         return jsonify({"success" : False, "message" : "Mật khẩu hiện tại không đúng"}), 400
     if old_password == new_password: 
         return jsonify({"success" : False, "message": "Mật khẩu mới phải khác mật khẩu cũ"}), 400
