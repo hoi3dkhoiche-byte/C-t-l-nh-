@@ -62,8 +62,11 @@ CoTuLenh.Client/ClientAPP/remember.json
 .report/
 .check/
 
-# Local Word documents
+# Local Office / report documents
 *.docx
+*.pdf
+*.pptx
+!Rule.pdf
 
 # Publish output
 .publish/
