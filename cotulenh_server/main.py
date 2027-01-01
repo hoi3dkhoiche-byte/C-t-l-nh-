@@ -319,8 +319,8 @@ app.register_blueprint(reset_bp)
 
 def ensure_user_inventory_columns():
     """Đảm bảo bảng users có đủ các cột tokens, equipped_skin_id, owned_skins."""
-    try:
-        with app.app_context():
+    with app.app_context():
+        try:
             inspector = inspect(db.engine)
             if "users" not in inspector.get_table_names():
                 return
@@ -339,9 +339,9 @@ def ensure_user_inventory_columns():
                 db.session.execute(text(sql))
             if stmts:
                 db.session.commit()
-    except SQLAlchemyError as exc:
-        db.session.rollback()
-        app.logger.warning("Không thể tự động bổ sung cột inventory cho users: %s", exc)
+        except SQLAlchemyError as exc:
+            db.session.rollback()
+            app.logger.warning("Không thể tự động bổ sung cột inventory cho users: %s", exc)
 
 
 ensure_user_inventory_columns()
@@ -349,8 +349,8 @@ ensure_user_inventory_columns()
 
 def ensure_match_record_columns():
     """Đảm bảo bảng matches có đủ các cột moves_json và record_expires_at."""
-    try:
-        with app.app_context():
+    with app.app_context():
+        try:
             inspector = inspect(db.engine)
             if "matches" not in inspector.get_table_names():
                 return
@@ -364,34 +364,9 @@ def ensure_match_record_columns():
                 db.session.execute(text(sql))
             if stmts:
                 db.session.commit()
-    except SQLAlchemyError as exc:
-        db.session.rollback()
-        app.logger.warning("Không thể tự động bổ sung cột biên bản cho matches: %s", exc)
-
-
-ensure_match_record_columns()
-
-
-def ensure_match_record_columns():
-    """Đảm bảo bảng matches có đủ các cột moves_json và record_expires_at."""
-    try:
-        with app.app_context():
-            inspector = inspect(db.engine)
-            if "matches" not in inspector.get_table_names():
-                return
-            existing = {col["name"] for col in inspector.get_columns("matches")}
-            stmts = []
-            if "moves_json" not in existing:
-                stmts.append("ALTER TABLE matches ADD COLUMN moves_json TEXT NULL")
-            if "record_expires_at" not in existing:
-                stmts.append("ALTER TABLE matches ADD COLUMN record_expires_at DATETIME NULL")
-            for sql in stmts:
-                db.session.execute(text(sql))
-            if stmts:
-                db.session.commit()
-    except SQLAlchemyError as exc:
-        db.session.rollback()
-        app.logger.warning("Không thể tự động bổ sung cột biên bản cho matches: %s", exc)
+        except SQLAlchemyError as exc:
+            db.session.rollback()
+            app.logger.warning("Không thể tự động bổ sung cột biên bản cho matches: %s", exc)
 
 
 ensure_match_record_columns()

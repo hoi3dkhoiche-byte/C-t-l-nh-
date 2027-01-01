@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server-ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: cotulenh
+          MYSQL_USER: cotulenh
+          MYSQL_PASSWORD: ci_password
+          MYSQL_ROOT_PASSWORD: root_password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot_password --silent"
+          --health-start-period=15s
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=25
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: cotulenh_server/requirements.txt
+
+      - name: Install server dependencies
+        run: pip install -r cotulenh_server/requirements.txt
+
+      - name: Run server unit & smoke tests
+        working-directory: cotulenh_server
+        run: |
+          for f in \
+            test_game_engine.py \
+            test_avatar.py \
+            test_match_history.py \
+            test_db_config_and_migrations.py \
+            test_lan_smoke.py; do
+            python -m unittest discover -s testcase -p "$f" -v
+          done
+
+      - name: Verify migrations against MySQL 8.4
+        working-directory: cotulenh_server
+        env:
+          APP_ENV: development
+          DB_HOST: 127.0.0.1
+          DB_PORT: "3306"
+          DB_NAME: cotulenh
+          DB_USER: cotulenh
+          DB_PASSWORD: ci_password
+          DB_SSL_MODE: DISABLED
+          JWT_SECRET_KEY: ci-mysql-migration-check-secret-key-32-chars
+        run: |
+          flask --app main db upgrade
+          flask --app main close-orphaned-rooms
+
+      - name: Verify Docker image build
+        run: docker build -t cotulenh-server:ci cotulenh_server
+
+  client-ci:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: cotulenh_server/requirements.txt
+
+      - name: Install server dependencies for E2E client test
+        run: pip install -r cotulenh_server/requirements.txt
+
+      - name: Restore WinForms client dependencies
+        run: dotnet restore CoTuLenh.Client/LanSmoke/LanSmoke.csproj
+
+      - name: Build WinForms client (Release)
+        run: dotnet build CoTuLenh.Client/ClientAPP/ClientAPP.csproj -c Release --no-restore
+
+      - name: Run 2-client .NET + Flask integration smoke test
+        run: python -m unittest discover -s cotulenh_server/testcase -p test_lan_client.py -v

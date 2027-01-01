@@ -1,14 +1,24 @@
 from datetime import datetime, timedelta, timezone
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
 
+from sqlalchemy import create_engine
+
 SERVER_DIR = Path(__file__).resolve().parents[1]
 if str(SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(SERVER_DIR))
 
-import main  # noqa: E402
+_had_db_url = "DATABASE_URL" in os.environ
+if not _had_db_url:
+    os.environ["DATABASE_URL"] = "sqlite:///:memory:"
+try:
+    import main  # noqa: E402
+finally:
+    if not _had_db_url:
+        os.environ.pop("DATABASE_URL", None)
 from models import Match, User, db  # noqa: E402
 
 
@@ -20,12 +30,14 @@ class MatchHistoryEndpointTests(unittest.TestCase):
         self.app = main.app
         self._orig_uri = self.app.config.get("SQLALCHEMY_DATABASE_URI")
         self._orig_testing = self.app.config.get("TESTING")
+        test_uri = f"sqlite:///{(self.tmp_path / 'test_history.db').as_posix()}"
         self.app.config["TESTING"] = True
-        self.app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{self.tmp_path / 'test_history.db'}"
+        self.app.config["SQLALCHEMY_DATABASE_URI"] = test_uri
 
         with self.app.app_context():
             db.session.remove()
-            db.engine.dispose()
+            self._orig_engine = db.engines[None]
+            db.engines[None] = create_engine(test_uri)
             db.create_all()
 
             me = User(
@@ -122,6 +134,7 @@ class MatchHistoryEndpointTests(unittest.TestCase):
             db.session.remove()
             db.drop_all()
             db.engine.dispose()
+            db.engines[None] = self._orig_engine
         if self._orig_uri is not None:
             self.app.config["SQLALCHEMY_DATABASE_URI"] = self._orig_uri
         self.app.config["TESTING"] = self._orig_testing
