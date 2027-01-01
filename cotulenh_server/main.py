@@ -2474,18 +2474,18 @@ def handle_chat(data=None):
 
 def close_orphaned_rooms():
     """Đóng các phòng cũ từ phiên chạy trước khi server khởi động lại (vì active_rooms nằm trên RAM)."""
-    try:
-        with app.app_context():
+    with app.app_context():
+        try:
             stale = Room.query.filter(Room.status.in_(("waiting", "playing"))).all()
             if stale:
                 for room in stale:
                     room.status = "closed"
                 db.session.commit()
             return len(stale)
-    except SQLAlchemyError as exc:
-        db.session.rollback()
-        app.logger.warning("Không thể đóng phòng treo: %s", exc)
-        return 0
+        except SQLAlchemyError as exc:
+            db.session.rollback()
+            app.logger.warning("Không thể đóng phòng treo: %s", exc)
+            return 0
 
 
 @app.cli.command("close-orphaned-rooms")
